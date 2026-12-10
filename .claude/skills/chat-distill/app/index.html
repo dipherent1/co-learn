@@ -54,6 +54,21 @@
   .compose .hint b { color:var(--acc); }
   .compose .row { display:flex; gap:8px; }
   .compose textarea { flex:1; resize:vertical; min-height:44px; max-height:200px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:inherit; }
+  .tabs { display:flex; border-bottom:1px solid var(--line); background:var(--card); }
+  .tabs button { border:0; border-bottom:2px solid transparent; border-radius:0; background:none; padding:9px 16px; color:var(--mute); }
+  .tabs button.on { color:var(--text); border-bottom-color:var(--acc); }
+  #memPane { flex:1; overflow:auto; padding:16px; display:none; }
+  #memPane h4 { margin:18px 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--mute); }
+  #memPane .item { padding:8px 10px; border:1px solid var(--line); border-radius:8px; margin-bottom:8px; background:var(--card); cursor:pointer; }
+  #memPane .item:hover { border-color:var(--acc); }
+  #memPane .item b { display:block; }
+  #memPane .item small { color:var(--mute); }
+  .rh-item { border-left:3px solid #e8590c !important; }
+  .node.rh { border-left:3px dashed #e8590c; }
+  .node .badges { font-size:11px; }
+  .note { font-size:12px; color:var(--mute); margin:3px 0 0 2px; }
+  .note b { color:var(--text); font-weight:600; }
+  .note.ins { margin:6px 0 0; padding:4px 8px; border-left:3px solid #f59f00; background:var(--bg); border-radius:0 6px 6px 0; }
   .empty { margin:auto; text-align:center; color:var(--mute); padding:60px 20px; }
 </style>
 </head>
@@ -71,8 +86,10 @@
 <main id="main">
   <div id="treePane"></div>
   <div id="chatPane">
+    <div class="tabs"><button id="tabChat" class="on">Chat</button><button id="tabMem">Memory</button></div>
+    <div id="memPane"></div>
     <div id="thread"></div>
-    <div class="compose">
+    <div class="compose" id="compose">
       <div class="hint" id="hint"></div>
       <div class="row"><textarea id="input" placeholder="Ask something from the selected node… (Enter to send, Shift+Enter for newline)"></textarea><button class="primary" id="send">Send</button></div>
     </div>
@@ -80,7 +97,7 @@
 </main>
 <script>
 const $ = (s) => document.querySelector(s);
-const state = { title: "", nodes: {}, rootId: null, selected: null, busy: false };
+const state = { title: "", nodes: {}, rootId: null, selected: null, busy: false, memory: null };
 let shareUrl = "", shareId = "";
 
 const setStatus = (t, err) => { $("#status").textContent = t || ""; $("#status").className = err ? "err" : ""; };
@@ -104,6 +121,7 @@ async function load() {
       buildTree(d); save();
       setStatus(`${d.title} — ${Object.keys(state.nodes).length} nodes`);
     }
+    if (!state.memory) analyze();
   } catch (e) { setStatus(e.message, true); }
   $("#load").disabled = false;
 }
@@ -118,7 +136,7 @@ function buildTree({ title, messages }) {
     if (prev) nodes[prev].childIds.push(id);
     prev = id; k += a ? 2 : 1;
   }
-  state.title = title; state.nodes = nodes; state.rootId = "n0"; state.selected = prev;
+  state.memory = null; state.title = title; state.nodes = nodes; state.rootId = "n0"; state.selected = prev;
   $("#empty").style.display = "none"; $("#main").classList.add("on");
   render(); scrollSel();
 }
@@ -133,7 +151,7 @@ function save() {
 }
 function openSaved(d) {
   shareId = d.id; shareUrl = d.url; $("#url").value = d.url || "";
-  state.title = d.title; state.nodes = d.nodes; state.rootId = d.rootId; state.selected = d.selected in d.nodes ? d.selected : d.rootId;
+  state.memory = d.memory || null; state.title = d.title; state.nodes = d.nodes; state.rootId = d.rootId; state.selected = d.selected in d.nodes ? d.selected : d.rootId;
   $("#empty").style.display = "none"; $("#main").classList.add("on"); render(); scrollSel();
 }
 async function refreshSaved() {
@@ -142,16 +160,60 @@ async function refreshSaved() {
   [...$("#saved").options].slice(1).forEach((o, i) => (o.textContent = `${clip(list[i].title, 40)} (${list[i].nodes})`));
 }
 
+/* ---------- memory (why they asked, insights, rabbit holes) ---------- */
+let analyzing = false;
+async function analyze() {
+  if (analyzing || !shareId) return;
+  analyzing = true; renderMemory(); setStatus("Reading the conversation for insights… (the tree is ready, notes appear in a moment)");
+  try {
+    const r = await fetch("/api/analyze/" + shareId, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: $("#model").value }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Analysis failed");
+    state.memory = d; setStatus(state.title + " — insights ready");
+  } catch (e) { setStatus("Couldn't build insights: " + e.message + " (you can retry from the Memory tab)", true); }
+  analyzing = false; render();
+}
+const note = (id) => state.memory?.notes?.[id];
+const chain = () => { const o = []; for (let id = state.rootId; id; id = state.nodes[id]?.childIds.find((c) => !state.nodes[c].gen)) o.push(id); return o; };
+function rabbitSet() {
+  const s = new Set(), o = chain();
+  (state.memory?.rabbitHoles || []).forEach((r) => { const a = o.indexOf(r.from), b = o.indexOf(r.to); if (a >= 0 && b >= a) o.slice(a, b + 1).forEach((x) => s.add(x)); });
+  return s;
+}
+const numOf = (id) => Object.keys(state.nodes).indexOf(id) + 1;
+function goto(id) { state.selected = id; showTab("chat"); render(); scrollSel(); }
+function showTab(t) {
+  $("#tabChat").classList.toggle("on", t === "chat"); $("#tabMem").classList.toggle("on", t === "mem");
+  $("#thread").style.display = t === "chat" ? "" : "none"; $("#compose").style.display = t === "chat" ? "" : "none";
+  $("#memPane").style.display = t === "mem" ? "block" : "none";
+}
+function renderMemory() {
+  const m = state.memory, p = $("#memPane"); p.innerHTML = "";
+  const add = (tag, text, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = text; p.append(e); return e; };
+  if (!m) { add("p", analyzing ? "Reading the conversation…" : "No insights yet.").style.color = "var(--mute)";
+    if (!analyzing) { const b = document.createElement("button"); b.textContent = "Build insights"; b.onclick = analyze; p.append(b); } return; }
+  add("h4", "What this conversation was about"); add("p", m.overview);
+  add("h4", `Rabbit holes (${m.rabbitHoles.length})`);
+  if (!m.rabbitHoles.length) add("p", "None — the learner stayed on the main path.").style.color = "var(--mute)";
+  m.rabbitHoles.forEach((r) => { const d = document.createElement("div"); d.className = "item rh-item"; d.innerHTML = "<b></b><div></div><small></small>";
+    d.querySelector("b").textContent = r.title; d.children[1].textContent = r.summary; d.querySelector("small").textContent = `nodes #${numOf(r.from)}–#${numOf(r.to)}`; d.onclick = () => goto(r.from); p.append(d); });
+  const ins = chain().filter((id) => note(id)?.insight && !note(id).filler);
+  add("h4", `Key insights (${ins.length})`);
+  ins.forEach((id) => { const d = document.createElement("div"); d.className = "item"; d.innerHTML = "<b></b><small></small>";
+    d.querySelector("b").textContent = note(id).insight; d.querySelector("small").textContent = `#${numOf(id)} · asked: ${clip(state.nodes[id].prompt, 70)}`; d.onclick = () => goto(id); p.append(d); });
+  const b = document.createElement("button"); b.textContent = "Re-analyze"; b.style.marginTop = "12px"; b.onclick = () => { state.memory = null; analyze(); }; p.append(b);
+}
+
 /* ---------- tree ---------- */
 const pathTo = (id) => { const p = []; for (let n = id; n; n = state.nodes[n].parentId) p.unshift(n); return p; };
 
-function renderBranch(id, onpath) {
+function renderBranch(id, onpath, rh) {
   const n = state.nodes[id], b = document.createElement("div"); b.className = "branch";
   const c = document.createElement("div");
-  c.className = "node" + (id === state.selected ? " sel" : "") + (onpath.has(id) ? " onpath" : "") + (n.gen ? " gen" : "");
+  c.className = "node" + (id === state.selected ? " sel" : "") + (onpath.has(id) ? " onpath" : "") + (n.gen ? " gen" : "") + (rh.has(id) ? " rh" : "");
   c.dataset.id = id;
   const num = Object.keys(state.nodes).indexOf(id) + 1;
-  c.innerHTML = `<div class="t"><span>${n.gen ? "NEW" : "IMPORTED"}</span><span>#${num}${n.childIds.length > 1 ? " · " + n.childIds.length + " branches" : ""}</span></div><div class="p"></div><div class="r"></div>`;
+  c.innerHTML = `<div class="t"><span>${n.gen ? "NEW" : "IMPORTED"}</span><span>${note(id)?.insight && !note(id).filler ? "💡 " : ""}${rh.has(id) ? "🕳 " : ""}#${num}${n.childIds.length > 1 ? " · " + n.childIds.length + " branches" : ""}</span></div><div class="p"></div><div class="r"></div>`;
   c.querySelector(".p").textContent = clip(n.prompt, 90) || "(empty)";
   c.querySelector(".r").textContent = clip(n.response, 90);
   c.onclick = () => { state.selected = id; render(); };
@@ -159,7 +221,7 @@ function renderBranch(id, onpath) {
   if (n.childIds.length) {
     const s = document.createElement("div"); s.className = "stem"; b.append(s);
     const kids = document.createElement("div"); kids.className = "kids" + (n.childIds.length > 1 ? " multi" : "");
-    n.childIds.forEach((cid) => kids.append(renderBranch(cid, onpath)));
+    n.childIds.forEach((cid) => kids.append(renderBranch(cid, onpath, rh)));
     b.append(kids);
     if (n.childIds.length > 1) requestAnimationFrame(() => {      // trim the connector bar to first/last child centers
       const kb = [...kids.children], w = kids.getBoundingClientRect().width;
@@ -172,9 +234,9 @@ function renderBranch(id, onpath) {
 
 function render() {
   const pane = $("#treePane"), sl = pane.scrollLeft, st = pane.scrollTop;
-  pane.innerHTML = ""; pane.append(renderBranch(state.rootId, new Set(pathTo(state.selected))));
+  pane.innerHTML = ""; pane.append(renderBranch(state.rootId, new Set(pathTo(state.selected)), rabbitSet()));
   pane.scrollLeft = sl; pane.scrollTop = st;
-  renderThread();
+  renderThread(); renderMemory();
 }
 function scrollSel() { document.querySelector(".node.sel")?.scrollIntoView({ block: "center", inline: "center" }); }
 
@@ -185,8 +247,11 @@ function renderThread() {
   path.forEach((id) => {
     const n = state.nodes[id], here = id === state.selected;
     const u = document.createElement("div"); u.className = "msg u"; u.innerHTML = '<div class="who">You</div><div class="body"></div>'; u.querySelector(".body").textContent = n.prompt; t.append(u);
+    const nt = note(id);
+    if (nt?.why && !nt.filler) { const w = document.createElement("div"); w.className = "note"; w.innerHTML = "<b>Why they asked:</b> <span></span>"; w.querySelector("span").textContent = nt.why; t.append(w); }
     const a = document.createElement("div"); a.className = "msg a" + (here ? " here" : ""); a.innerHTML = '<div class="who">Assistant</div><div class="body"></div>';
     a.querySelector(".body").innerHTML = n.response ? md(n.response) : '<em style="color:var(--mute)">…</em>'; t.append(a);
+    if (nt?.insight && !nt.filler) { const w = document.createElement("div"); w.className = "note ins"; w.innerHTML = "<b>💡 Insight:</b> <span></span>"; w.querySelector("span").textContent = nt.insight; t.append(w); }
   });
   t.scrollTop = t.scrollHeight;
   const n = state.nodes[state.selected], num = Object.keys(state.nodes).indexOf(state.selected) + 1;
@@ -225,7 +290,10 @@ $("#input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shi
 $("#model").value = localStorage.getItem("bp_model") || "default";
 $("#model").onchange = () => localStorage.setItem("bp_model", $("#model").value);
 $("#saved").onchange = async (e) => { const id = e.target.value; e.target.value = ""; if (!id) return; openSaved(await fetch("/api/saved/" + id).then((r) => r.json())); setStatus(state.title + " — loaded"); };
+$("#tabChat").onclick = () => showTab("chat"); $("#tabMem").onclick = () => showTab("mem");
 state.selected = state.rootId = null; refreshSaved();
+const auto = new URLSearchParams(location.search).get("url");
+if (auto) { $("#url").value = auto; load(); }
 </script>
 </body>
 </html>
