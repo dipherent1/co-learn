@@ -1,22 +1,22 @@
 ---
 name: chat-distill
-description: Study from someone else's shared ChatGPT conversation. The user gives a chatgpt.com/share link; this opens their browser with the chat as a tree they can branch from and ask follow-ups on (answered by their own Claude Code), plus a memory view of why the friend asked each question, the insights they got, and their rabbit holes.
+description: Help the user find what they didn't know to ask, using someone else's shared ChatGPT conversation. Given a chatgpt.com/share link, opens their browser with questions worth exploring (what the friend asked, their rabbit holes and surprises, and gaps nobody asked), answered by the user's own Claude Code.
 ---
 
 # chat-distill
 
 ## When the user gives a share link (the normal case)
 
-Run one command — it starts the local app if needed and opens the user's browser with the chat loading:
+Run one command. It starts the local app if needed and opens the user's browser with the chat loading:
 
 ```
 node .claude/skills/chat-distill/app/start.mjs "<share link>"
 ```
 
 Then tell the user, briefly:
-- The tree appears right away; the **Memory** tab fills in about 30 seconds later (Claude reads the chat for the friend's reasons, insights and rabbit holes).
-- Click any node and ask a question to branch from it. Answers come from their own Claude Code; the model is chosen in the header.
-- Branches and memory are saved in `app/data/`; pasting the same link restores them.
+- Questions appear in a few seconds. One click answers each, and each answer offers where to go next.
+- **Map** shows what they've explored; **Their chat** is the original, with branching from any answer.
+- Everything is saved; pasting the same link again resumes.
 
 If the user pasted conversation text instead of a link, ask for the chatgpt.com/share link (the Share button in ChatGPT). Only that link type is supported. If start.mjs says the port is busy, retry with `PORT=8788`. If answers fail, check that `claude` runs in a terminal.
 

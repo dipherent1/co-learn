@@ -3,297 +3,542 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Branch a shared chat</title>
+<title>co-learn</title>
+<link rel="icon" href="data:,">
 <script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
 <style>
-  :root { --bg:#f7f8fb; --card:#fff; --line:#d9deea; --text:#1b2030; --mute:#6b7388; --acc:#3b5bdb; --accbg:#e8edff; --gen:#0c8f6b; --genbg:#e3f6ef; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#12141b; --card:#1b1e28; --line:#323849; --text:#e6e9f2; --mute:#8f98b0; --acc:#7c96ff; --accbg:#252d4d; --gen:#4fd1a5; --genbg:#17302a; } }
-  * { box-sizing:border-box; }
-  body { margin:0; font:14px/1.5 system-ui,sans-serif; background:var(--bg); color:var(--text); height:100vh; display:flex; flex-direction:column; }
-  header { display:flex; gap:8px; align-items:center; padding:10px 14px; border-bottom:1px solid var(--line); background:var(--card); }
-  header input[type=text] { flex:1; min-width:0; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); }
-  button { padding:8px 14px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--text); cursor:pointer; font:inherit; }
-  button.primary { background:var(--acc); border-color:var(--acc); color:#fff; }
-  select { padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--text); font:inherit; max-width:200px; }
-  button:disabled { opacity:.5; cursor:default; }
-  #status { padding:6px 14px; color:var(--mute); font-size:13px; min-height:30px; }
-  #status.err { color:#d6336c; }
-  main { flex:1; display:none; min-height:0; }
-  main.on { display:flex; }
-  #treePane { flex:1.2; overflow:auto; padding:20px; border-right:1px solid var(--line); }
-  #chatPane { flex:1; min-width:340px; display:flex; flex-direction:column; min-height:0; }
-  #thread { flex:1; overflow:auto; padding:16px; }
-  /* tree */
-  .branch { display:flex; flex-direction:column; align-items:center; }
-  .kids { display:flex; gap:24px; align-items:flex-start; position:relative; padding-top:18px; }
-  .kids > .branch { position:relative; }
-  .kids.multi > .branch::before { content:""; position:absolute; top:-18px; left:50%; border-left:1px solid var(--line); height:18px; }
-  .kids.multi::before { content:""; position:absolute; top:0; left:var(--l,50%); right:var(--r,50%); border-top:1px solid var(--line); }
-  .stem { width:1px; height:18px; background:var(--line); }
-  .node { width:240px; padding:8px 10px; border:1px solid var(--line); background:var(--card); border-radius:10px; cursor:pointer; }
-  .node:hover { border-color:var(--acc); }
-  .node.sel { border-color:var(--acc); background:var(--accbg); box-shadow:0 0 0 2px var(--accbg); }
-  .node.onpath:not(.sel) { border-color:var(--acc); }
-  .node.gen { border-left:3px solid var(--gen); }
-  .node .t { font-size:11px; color:var(--mute); display:flex; justify-content:space-between; }
-  .node .p { font-weight:600; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; word-break:break-word; }
-  .node .r { color:var(--mute); font-size:12px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; word-break:break-word; }
-  /* thread */
-  .msg { margin:0 0 14px; max-width:100%; }
-  .msg .who { font-size:11px; color:var(--mute); margin-bottom:2px; }
-  .msg.u .body { background:var(--accbg); padding:8px 12px; border-radius:10px; white-space:pre-wrap; word-break:break-word; }
-  .msg.a .body { word-break:break-word; }
-  .msg.a .body pre { background:var(--bg); border:1px solid var(--line); padding:10px; border-radius:8px; overflow:auto; }
-  .msg.a .body code { font-size:12.5px; }
-  .msg.a .body table { border-collapse:collapse; } .msg.a .body td,.msg.a .body th { border:1px solid var(--line); padding:4px 8px; }
-  .msg.here .body { outline:2px solid var(--acc); outline-offset:3px; }
-  .msg .body img { max-width:100%; }
-  .compose { border-top:1px solid var(--line); padding:10px; background:var(--card); }
-  .compose .hint { font-size:12px; color:var(--mute); margin-bottom:6px; }
-  .compose .hint b { color:var(--acc); }
-  .compose .row { display:flex; gap:8px; }
-  .compose textarea { flex:1; resize:vertical; min-height:44px; max-height:200px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:inherit; }
-  .tabs { display:flex; border-bottom:1px solid var(--line); background:var(--card); }
-  .tabs button { border:0; border-bottom:2px solid transparent; border-radius:0; background:none; padding:9px 16px; color:var(--mute); }
-  .tabs button.on { color:var(--text); border-bottom-color:var(--acc); }
-  #memPane { flex:1; overflow:auto; padding:16px; display:none; }
-  #memPane h4 { margin:18px 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--mute); }
-  #memPane .item { padding:8px 10px; border:1px solid var(--line); border-radius:8px; margin-bottom:8px; background:var(--card); cursor:pointer; }
-  #memPane .item:hover { border-color:var(--acc); }
-  #memPane .item b { display:block; }
-  #memPane .item small { color:var(--mute); }
-  .rh-item { border-left:3px solid #e8590c !important; }
-  .node.rh { border-left:3px dashed #e8590c; }
-  .node .badges { font-size:11px; }
-  .note { font-size:12px; color:var(--mute); margin:3px 0 0 2px; }
-  .note b { color:var(--text); font-weight:600; }
-  .note.ins { margin:6px 0 0; padding:4px 8px; border-left:3px solid #f59f00; background:var(--bg); border-radius:0 6px 6px 0; }
-  .empty { margin:auto; text-align:center; color:var(--mute); padding:60px 20px; }
+  :root { --bg:#faf8f5; --card:#fff; --ink:#201d19; --mute:#6d675e; --line:#e8e3da; --accent:#4a45c4; --soft:#efeefc;
+    --asked:#4a45c4; --rabbit:#a94d08; --surprise:#a8246b; --gap:#08735c; --serif:"Iowan Old Style","Palatino Linotype",Palatino,Charter,Georgia,serif; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151412; --card:#1e1c1a; --ink:#ece8e1; --mute:#a39c91; --line:#34302b; --accent:#a8a3ff; --soft:#27253f;
+    --asked:#a8a3ff; --rabbit:#f2a066; --surprise:#f38fc0; --gap:#5ad3b5; } }
+  :root { color-scheme:light dark; }   /* lets the browser draw scrollbars and controls in the matching theme */
+  * { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:color-mix(in srgb, var(--mute) 55%, transparent) transparent; }
+  [hidden] { display:none !important; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  button, input, select { font:inherit; color:inherit; }
+  button { cursor:pointer; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+  header { position:sticky; top:0; z-index:5; display:flex; align-items:center; gap:16px; padding:10px 20px; background:var(--bg); border-bottom:1px solid var(--line); }
+  .brand { font:600 18px var(--serif); color:var(--ink); text-decoration:none; }
+  nav { display:flex; gap:4px; margin:0 auto; }
+  nav a { padding:4px 13px; border-radius:999px; color:var(--mute); text-decoration:none; font-size:14px; white-space:nowrap; }
+  nav a.on { background:var(--soft); color:var(--ink); font-weight:600; }
+  select { margin-left:auto; font-size:13px; color:var(--mute); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:4px 8px; }
+
+  .page { max-width:680px; margin:0 auto; padding:36px 20px 96px; }
+  h1 { font:600 30px/1.22 var(--serif); margin:0 0 8px; text-wrap:balance; }
+  h2 { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--mute); margin:30px 0 10px; }
+  .lede { color:var(--mute); margin:0 0 22px; }
+  .back { display:inline-block; margin-bottom:18px; font-size:14px; color:var(--mute); text-decoration:none; }
+
+  .asked { --k:var(--asked); } .rabbit { --k:var(--rabbit); } .surprise { --k:var(--surprise); } .gap { --k:var(--gap); }
+  .kind { color:var(--k); font-size:12.5px; font-weight:600; }
+  .kind::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--k); margin-right:7px; vertical-align:1px; }
+
+  .card { position:relative; background:var(--card); border:1px solid var(--line); border-radius:14px; margin-bottom:10px; transition:border-color .15s, transform .15s; }
+  .card:hover { border-color:var(--accent); transform:translateY(-1px); }
+  .card.new { animation:rise .35s ease both; }
+  .card .open { display:block; width:100%; text-align:left; background:none; border:0; border-radius:14px; padding:15px 18px 15px; }
+  .meta { display:flex; justify-content:space-between; gap:8px; }
+  .tick { font-size:12.5px; color:var(--mute); }
+  .q { display:block; font:600 19px/1.35 var(--serif); margin:5px 0 4px; }
+  .hook { display:block; color:var(--mute); font-size:14.5px; line-height:1.5; }
+  .knew { position:absolute; top:11px; right:14px; background:var(--card); border:1px solid var(--line); border-radius:999px; padding:0 11px; font-size:12px; color:var(--mute); opacity:0; }
+  .knew:hover { color:var(--ink); border-color:var(--accent); }
+  .card:hover .knew, .knew:focus-visible, .fold .knew { opacity:1; }
+  @media (hover:none) { .knew { opacity:.85; } }
+  .card.big { border:2px solid var(--accent); box-shadow:0 10px 30px rgba(20,15,60,.08); }
+  .card.big .open { padding:20px 22px 22px; }
+  .card.big .q { font-size:25px; line-height:1.28; }
+  .cta { display:inline-block; margin-top:14px; background:var(--accent); color:var(--bg); border-radius:999px; padding:7px 18px; font-size:14px; font-weight:600; }
+  .card.done { background:transparent; }
+  .card.done .q { color:var(--mute); }
+
+  .level { display:flex; flex-wrap:wrap; gap:10px; align-items:center; font-size:14px; color:var(--mute); }
+  .seg { display:inline-flex; background:var(--card); border:1px solid var(--line); border-radius:999px; padding:3px; }
+  .seg button { background:none; border:0; border-radius:999px; padding:2px 12px; font-size:13.5px; color:var(--mute); }
+  .seg button.on { background:var(--soft); color:var(--ink); font-weight:600; }
+  .progress { display:flex; align-items:center; gap:12px; margin-top:22px; font-size:13px; color:var(--mute); }
+  .bar { flex:1; height:4px; border-radius:4px; background:var(--line); overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--accent); transition:width .4s; }
+  summary { cursor:pointer; }
+  .fold { margin-top:26px; } .fold > summary { color:var(--mute); font-size:14px; margin-bottom:10px; }
+
+  .ask { display:flex; gap:8px; margin-top:26px; }
+  .ask input { flex:1; min-width:0; padding:11px 14px; background:var(--card); border:1px solid var(--line); border-radius:12px; }
+  .primary { background:var(--accent); color:var(--bg); border:0; border-radius:12px; padding:0 20px; font-weight:600; }
+
+  .question { font-size:28px; margin-bottom:14px; }
+  .trail { list-style:none; margin:0 0 16px; padding:0 0 0 12px; border-left:2px solid var(--line); font-size:13.5px; }
+  .trail a { color:var(--mute); text-decoration:none; }
+  .origin { margin:0 0 22px; font-size:14px; color:var(--mute); }
+  .origin summary span:last-child { margin-left:6px; }
+  details.origin { border:1px solid var(--line); border-radius:10px; padding:7px 14px; }
+  details.origin p { margin:8px 0; } details.origin a { color:var(--accent); }
+
+  .prose { overflow-wrap:anywhere; }
+  .prose > :first-child { margin-top:0; }
+  .prose p, .prose ul, .prose ol { margin:0 0 13px; }
+  .prose h1, .prose h2, .prose h3, .prose h4 { font:600 18px/1.35 var(--serif); letter-spacing:0; text-transform:none; color:var(--ink); margin:20px 0 8px; }
+  .prose pre { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; overflow:auto; font-size:13.5px; line-height:1.5; overflow-wrap:normal; }
+  .prose code { font-size:.9em; }
+  .prose table { display:block; overflow:auto; border-collapse:collapse; margin-bottom:13px; } .prose td, .prose th { border:1px solid var(--line); padding:4px 10px; }
+  .prose a { color:var(--accent); }
+  .plain { white-space:pre-wrap; }
+
+  .lead { display:flex; justify-content:space-between; gap:12px; width:100%; text-align:left; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 16px; margin-bottom:8px; font:600 16.5px/1.4 var(--serif); }
+  .lead:hover { border-color:var(--accent); }
+  .lead span { color:var(--accent); }
+  .lead.done { background:transparent; color:var(--mute); }
+  .skipto { display:block; width:100%; text-align:left; margin-top:38px; padding:14px 0 0; background:none; border:0; border-top:1px solid var(--line); font:600 17px/1.4 var(--serif); }
+  .skipto span { display:block; font:12px system-ui,sans-serif; letter-spacing:.08em; text-transform:uppercase; color:var(--mute); }
+
+  .tree, .tree ul { list-style:none; margin:0; padding:0; }
+  .tree { --branch:color-mix(in srgb, var(--mute) 38%, transparent); }
+  .tree ul { margin-left:14px; padding-left:20px; border-left:1.5px solid var(--branch); }
+  .tree ul > li { position:relative; }
+  .tree ul > li::before { content:""; position:absolute; left:-20px; top:23px; width:17px; border-top:1.5px solid var(--branch); }
+  .tree ul > li:last-child::after { content:""; position:absolute; left:-22px; top:24.5px; bottom:0; width:3px; background:var(--bg); }
+  .pin { display:inline-block; max-width:100%; text-align:left; margin:4px 0; padding:8px 13px; font-size:14.5px; line-height:1.4; background:var(--card); border:1.5px solid var(--line); border-radius:10px; }
+  button.pin:hover { border-color:var(--accent); }
+  .pin.done { background:var(--soft); border-color:var(--accent); }
+  .pin.ghost { background:none; border-style:dashed; border-color:color-mix(in srgb, var(--mute) 60%, transparent); color:var(--mute); }
+  .pin.root { font:600 17px var(--serif); }
+  .pin small { display:block; font-size:11.5px; color:var(--mute); }
+
+  .turn { margin-bottom:34px; scroll-margin-top:70px; border-radius:14px; }
+  .page.wide { max-width:800px; }
+  .said { width:fit-content; max-width:80%; margin-left:auto; background:var(--soft); border-radius:18px 18px 4px 18px; padding:10px 16px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:200px; overflow:auto; }
+  .reply { max-width:90%; margin-top:12px; background:var(--card); border:1px solid var(--line); border-radius:18px 18px 18px 4px; padding:12px 18px 2px; }
+  .reply { padding-bottom:6px; }
+  .reply.clamp:not(.open) > .prose { max-height:200px; overflow:hidden; -webkit-mask-image:linear-gradient(#000 55%,transparent); mask-image:linear-gradient(#000 55%,transparent); }
+  .turnbar { display:flex; gap:18px; padding-left:6px; max-width:90%; }
+  .turnbar button { background:none; border:0; padding:5px 0; color:var(--accent); font-size:13.5px; font-weight:600; }
+  .turn .ask { margin:6px 0; max-width:90%; }
+  .chip { display:block; margin-left:6px; width:fit-content; max-width:100%; margin-top:6px; padding:3px 12px; text-align:left; font-size:13px; text-decoration:none; color:var(--mute); background:var(--card); border:1px solid var(--line); border-radius:12px; }
+  .chip.mine { color:var(--ink); border-color:var(--accent); }
+  .flash { animation:flash 2.2s; }
+
+  .start { padding-top:11vh; }
+  .start h1 { font-size:38px; line-height:1.15; }
+  .start .lede { font-size:17px; }
+  .start .ask { margin:0; }
+  .savedrow { display:flex; justify-content:space-between; align-items:baseline; gap:14px; padding:12px 2px; border-bottom:1px solid var(--line); color:var(--ink); text-decoration:none; }
+  .savedrow span { font:600 17px var(--serif); } .savedrow small { color:var(--mute); white-space:nowrap; }
+
+  .working { display:flex; gap:10px; align-items:center; margin:22px 0 0; font-size:14px; color:var(--mute); }
+  .spin { flex:none; width:14px; height:14px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:spin .8s linear infinite; }
+  .skeleton { padding:18px; margin-top:10px; } .skeleton:hover { border-color:var(--line); transform:none; }
+  .skeleton i, .thinking i { display:block; height:11px; border-radius:6px; background:var(--line); margin-bottom:12px; width:92%; animation:pulse 1.2s ease-in-out infinite; }
+  .skeleton i:last-child, .thinking i:nth-child(3) { width:55%; }
+  .thinking span { font-size:13px; color:var(--mute); }
+  .error { border:1px solid var(--surprise); border-radius:10px; padding:10px 14px; margin:16px 0; font-size:14px; }
+  .error button { background:none; border:0; padding:0; text-decoration:underline; font-weight:600; }
+  #toast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); background:var(--ink); color:var(--bg); padding:8px 16px; border-radius:10px; font-size:14px; }
+
+  @keyframes spin { to { transform:rotate(360deg); } }
+  @keyframes pulse { 50% { opacity:.45; } }
+  @keyframes rise { from { opacity:0; transform:translateY(8px); } }
+  @keyframes flash { 0%,45% { box-shadow:0 0 0 10px var(--soft); background:var(--soft); } }
+  @media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } }
+  @media (max-width:560px) { .said { max-width:90%; } .reply, .turnbar, .turn .ask { max-width:100%; } header { flex-wrap:wrap; gap:8px; padding:8px 14px; } nav { order:3; width:100%; justify-content:center; }
+    h1 { font-size:25px; } .start h1 { font-size:30px; } .card.big .q { font-size:21px; } }
 </style>
 </head>
 <body>
 <header>
-  <input type="text" id="url" placeholder="Paste a chatgpt.com/share/… link and press Enter" autofocus>
-  <button class="primary" id="load">Preview</button>
-  <select id="model" title="Model used to answer your questions (runs through your own Claude Code)">
-    <option value="default">Model: default</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option>
+  <a class="brand" href="/">co-learn</a>
+  <nav id="tabs" hidden>
+    <a href="#/" data-tab="home">Questions</a>
+    <a href="#/map" data-tab="map">Map</a>
+    <a href="#/chat" data-tab="chat">Their chat</a>
+  </nav>
+  <select id="model" aria-label="Claude model" title="Which Claude model answers (runs through your own Claude Code)">
+    <option value="default">Default model</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option>
   </select>
-  <select id="saved" title="Saved conversations"><option value="">Saved…</option></select>
 </header>
-<div id="status"></div>
-<div class="empty" id="empty">Paste a shared ChatGPT link above to see it as a tree.<br>Click any node, then ask a question to branch from it.</div>
-<main id="main">
-  <div id="treePane"></div>
-  <div id="chatPane">
-    <div class="tabs"><button id="tabChat" class="on">Chat</button><button id="tabMem">Memory</button></div>
-    <div id="memPane"></div>
-    <div id="thread"></div>
-    <div class="compose" id="compose">
-      <div class="hint" id="hint"></div>
-      <div class="row"><textarea id="input" placeholder="Ask something from the selected node… (Enter to send, Shift+Enter for newline)"></textarea><button class="primary" id="send">Send</button></div>
-    </div>
-  </div>
-</main>
+<main id="view"></main>
+<div id="toast" role="status" hidden></div>
 <script>
-const $ = (s) => document.querySelector(s);
-const state = { title: "", nodes: {}, rootId: null, selected: null, busy: false, memory: null };
-let shareUrl = "", shareId = "";
-
-const setStatus = (t, err) => { $("#status").textContent = t || ""; $("#status").className = err ? "err" : ""; };
-const md = (t) => DOMPurify.sanitize(marked.parse(t || "", { breaks: true }));   // shared content is untrusted -> sanitize
-const clip = (t, n) => (t || "").replace(/\s+/g, " ").trim().slice(0, n);
-
-/* ---------- load ---------- */
-async function load() {
-  const url = $("#url").value.trim();
-  if (!url) return;
-  setStatus("Fetching conversation…"); $("#load").disabled = true;
-  try {
-    const id = url.match(/\/share\/(?:e\/)?([0-9a-f-]{20,})/i)?.[1];
-    const saved = id && await fetch("/api/saved/" + id).then((r) => (r.ok ? r.json() : null));
-    if (saved) { openSaved(saved); setStatus(`${saved.title} — restored your saved branches`); }
-    else {
-      const r = await fetch("/api/share?url=" + encodeURIComponent(url));
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.error || "Failed to load");
-      shareUrl = url; shareId = d.id;
-      buildTree(d); save();
-      setStatus(`${d.title} — ${Object.keys(state.nodes).length} nodes`);
-    }
-    if (!state.memory) analyze();
-  } catch (e) { setStatus(e.message, true); }
-  $("#load").disabled = false;
-}
-
-function buildTree({ title, messages }) {
-  const nodes = {}; let prev = null, i = 0, k = 0;
-  while (k < messages.length) {
-    if (messages[k].role !== "user") { k++; continue; }
-    const a = messages[k + 1]?.role === "assistant" ? messages[k + 1] : null;
-    const id = "n" + i++;
-    nodes[id] = { id, prompt: messages[k].text, response: a ? a.text : "", parentId: prev, childIds: [], gen: false };
-    if (prev) nodes[prev].childIds.push(id);
-    prev = id; k += a ? 2 : 1;
+"use strict";
+/* ---------- helpers ---------- */
+const $ = (s, root = document) => root.querySelector(s);
+function el(tag, props, ...kids) {               // text is always set as text, never parsed as HTML
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === false || v == null) continue;
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "class") e.className = v;
+    else e.setAttribute(k, v === true ? "" : v);
   }
-  state.memory = null; state.title = title; state.nodes = nodes; state.rootId = "n0"; state.selected = prev;
-  $("#empty").style.display = "none"; $("#main").classList.add("on");
-  render(); scrollSel();
+  e.append(...kids.flat(Infinity).filter((x) => x != null && x !== false && x !== ""));
+  return e;
 }
 
-/* ---------- saving ---------- */
-let saveTimer;
-function save() {
-  if (!shareId) return;
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => fetch("/api/saved/" + shareId, { method: "PUT", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ title: state.title, url: shareUrl, nodes: state.nodes, rootId: state.rootId, selected: state.selected }) }).then(refreshSaved).catch(() => setStatus("Could not save", true)), 300);
-}
-function openSaved(d) {
-  shareId = d.id; shareUrl = d.url; $("#url").value = d.url || "";
-  state.memory = d.memory || null; state.title = d.title; state.nodes = d.nodes; state.rootId = d.rootId; state.selected = d.selected in d.nodes ? d.selected : d.rootId;
-  $("#empty").style.display = "none"; $("#main").classList.add("on"); render(); scrollSel();
-}
-async function refreshSaved() {
-  const list = await fetch("/api/saved").then((r) => r.json()).catch(() => []);
-  $("#saved").innerHTML = '<option value="">Saved…</option>' + list.map((x) => `<option value="${x.id}"></option>`).join("");
-  [...$("#saved").options].slice(1).forEach((o, i) => (o.textContent = `${clip(list[i].title, 40)} (${list[i].nodes})`));
+// ChatGPT's interactive widgets arrive as markup: keep the words (and list data), drop the machinery.
+const WIDGET = "box|badge|text|divider|radio-group|radio|button|title|row|icon|grid-item|grid|caption|list-item|list|cite|link|entity|codeblock|suggestautomation|card|callout|tabs|tab|stack|column|slider|switch|checkbox|chart|form";
+const WIDGET_TAG = new RegExp(`</?(?:${WIDGET})(?![\\w-])(?:\\s+[\\w-]+(?:=(?:"[^"]*"|'[^']*'|\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*\\}|[^\\s>"'{}]+))?)*\\s*/?>`, "gi");
+const HAS_WIDGETS = new RegExp(`\\{[#@]\\w|<(?:${WIDGET})(?![\\w-])`, "i");
+const listFrom = (data) => (data.match(/\{[^{}]*\}/g) || []).map((o) => "- " + [...o.matchAll(/"([^"]*)"/g)].map((m) => m[1]).join(" · ")).join("\n");
+const plain = (part) => !HAS_WIDGETS.test(part) ? part : part
+  .replace(/\{#each\s*(\[[\s\S]*?\])\s*as[\s\S]*?\{\/each\}/g, (_, data) => `\n${listFrom(data)}\n`)
+  .replace(/^[ \t]*\{[@#:\/].*$/gm, "")
+  .replace(WIDGET_TAG, "")
+  .replace(/^[ \t]+(?![-*+] |\d+\. )/gm, "")   // leftover widget indentation would render as a code block
+  .replace(/\n{3,}/g, "\n\n");
+const entity = (s) => s.replace(/&#x([0-9a-f]+);/gi, (_, x) => String.fromCodePoint(parseInt(x, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d));
+const clean = (t) => (t || "").split(/(```[\s\S]*?```)/).map((part, i) => (i % 2 ? part : entity(plain(part)))).join("")
+  .replace(/\[(https?:\/\/[^\]\s]+)\]\(\1\)/g, "$1");
+
+function md(text) {                              // shared chats and model output are untrusted: sanitize
+  if (!window.marked || !window.DOMPurify) return el("div", { class: "prose plain" }, clean(text));
+  const box = el("div", { class: "prose" });
+  box.innerHTML = DOMPurify.sanitize(marked.parse(clean(text), { breaks: true }),
+    { FORBID_TAGS: ["img", "style", "form", "input", "button", "iframe", "video", "audio", "svg"], FORBID_ATTR: ["style", "id", "class"] });
+  box.querySelectorAll("a").forEach((a) => { a.target = "_blank"; a.rel = "noopener noreferrer"; });
+  return box;
 }
 
-/* ---------- memory (why they asked, insights, rabbit holes) ---------- */
-let analyzing = false;
-async function analyze() {
-  if (analyzing || !shareId) return;
-  analyzing = true; renderMemory(); setStatus("Reading the conversation for insights… (the tree is ready, notes appear in a moment)");
-  try {
-    const r = await fetch("/api/analyze/" + shareId, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: $("#model").value }) });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error || "Analysis failed");
-    state.memory = d; setStatus(state.title + " — insights ready");
-  } catch (e) { setStatus("Couldn't build insights: " + e.message + " (you can retry from the Memory tab)", true); }
-  analyzing = false; render();
+async function api(url, opts) {
+  const r = await fetch(url, opts), d = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(d.error || r.statusText), { status: r.status });
+  return d;
 }
-const note = (id) => state.memory?.notes?.[id];
-const chain = () => { const o = []; for (let id = state.rootId; id; id = state.nodes[id]?.childIds.find((c) => !state.nodes[c].gen)) o.push(id); return o; };
-function rabbitSet() {
-  const s = new Set(), o = chain();
-  (state.memory?.rabbitHoles || []).forEach((r) => { const a = o.indexOf(r.from), b = o.indexOf(r.to); if (a >= 0 && b >= a) o.slice(a, b + 1).forEach((x) => s.add(x)); });
+async function stream(url, body, onEvent) {      // newline-delimited JSON
+  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  for (let buf = "";;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    const lines = (buf + dec.decode(value, { stream: true })).split("\n");
+    buf = lines.pop();
+    lines.filter(Boolean).forEach((l) => onEvent(JSON.parse(l)));
+  }
+}
+let toastTimer;
+function toast(text) { const t = $("#toast"); t.textContent = text; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 4000); }
+
+/* ---------- state ---------- */
+const KIND = { asked: "Your friend asked", rabbit: "A rabbit hole they went down", surprise: "Not what they expected", gap: "Nobody asked this yet" };
+const LEVELS = [["new", "New to it"], ["some", "Know the basics"], ["used", "Used it before"]];
+let S = null;                                    // the open topic
+let gen = { running: false, error: "" };         // question generation
+let startError = "", busy = "";
+const live = new Set(), shown = new Set(), openFolds = new Set();
+
+const model = () => $("#model").value;
+const route = () => { const p = location.hash.split("/"); return { view: p[1] || "home", id: p[2] || "" }; };
+const go = (hash) => { if (location.hash === hash) render(); else location.hash = hash; };
+const kids = (parent) => Object.values(S.explore).filter((x) => x.parent === parent);
+const doorOf = (x) => S.doors.find((d) => d.id === x.door && d.q === x.q);
+const rootOf = (d) => Object.values(S.explore).find((x) => !x.parent && x.door === d.id && x.q === d.q);
+const opened = (d) => !!rootOf(d)?.a;
+const lineage = (x) => { const l = [x]; while (S.explore[l[0].parent]) l.unshift(S.explore[l[0].parent]); return l; };
+const chatOrder = () => { const o = []; for (let id = S.rootId; S.nodes[id]; id = S.nodes[id].childIds[0]) o.push(id); return o; };
+const turnNo = (id) => chatOrder().indexOf(id) + 1;
+
+function chain(messages) {                       // one node per question + answer, in order
+  const nodes = {}; let prev = null, i = 0;
+  for (let k = 0; k < messages.length; k++) {
+    if (messages[k].role !== "user") continue;
+    const prompt = messages[k].text, answers = [];
+    while (messages[k + 1]?.role === "assistant") answers.push(messages[++k].text);
+    const id = "n" + i++;
+    nodes[id] = { id, prompt, response: answers.join("\n\n"), parentId: prev, childIds: [] };
+    if (prev) nodes[prev].childIds.push(id);
+    prev = id;
+  }
+  return { nodes, rootId: "n0" };
+}
+function hydrate(d) {
+  const s = { id: d.id, url: d.url, title: d.title, nodes: d.nodes, rootId: d.rootId, topic: d.topic || null, doors: d.doors || [], explore: d.explore || {}, known: d.known || {}, level: d.level || "new" };
+  // An earlier version kept the learner's own branches inside the chat tree: move them to `explore`.
+  for (const n of Object.values(s.nodes).filter((n) => n.gen)) s.explore[n.id] ||= { id: n.id, parent: n.parentId, door: null, q: n.prompt, a: n.response, next: [] };
+  for (const n of Object.values(s.nodes)) { if (n.gen) delete s.nodes[n.id]; else n.childIds = n.childIds.filter((c) => s.nodes[c] && !s.nodes[c].gen); }
   return s;
 }
-const numOf = (id) => Object.keys(state.nodes).indexOf(id) + 1;
-function goto(id) { state.selected = id; showTab("chat"); render(); scrollSel(); }
-function showTab(t) {
-  $("#tabChat").classList.toggle("on", t === "chat"); $("#tabMem").classList.toggle("on", t === "mem");
-  $("#thread").style.display = t === "chat" ? "" : "none"; $("#compose").style.display = t === "chat" ? "" : "none";
-  $("#memPane").style.display = t === "mem" ? "block" : "none";
-}
-function renderMemory() {
-  const m = state.memory, p = $("#memPane"); p.innerHTML = "";
-  const add = (tag, text, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = text; p.append(e); return e; };
-  if (!m) { add("p", analyzing ? "Reading the conversation…" : "No insights yet.").style.color = "var(--mute)";
-    if (!analyzing) { const b = document.createElement("button"); b.textContent = "Build insights"; b.onclick = analyze; p.append(b); } return; }
-  add("h4", "What this conversation was about"); add("p", m.overview);
-  add("h4", `Rabbit holes (${m.rabbitHoles.length})`);
-  if (!m.rabbitHoles.length) add("p", "None — the learner stayed on the main path.").style.color = "var(--mute)";
-  m.rabbitHoles.forEach((r) => { const d = document.createElement("div"); d.className = "item rh-item"; d.innerHTML = "<b></b><div></div><small></small>";
-    d.querySelector("b").textContent = r.title; d.children[1].textContent = r.summary; d.querySelector("small").textContent = `nodes #${numOf(r.from)}–#${numOf(r.to)}`; d.onclick = () => goto(r.from); p.append(d); });
-  const ins = chain().filter((id) => note(id)?.insight && !note(id).filler);
-  add("h4", `Key insights (${ins.length})`);
-  ins.forEach((id) => { const d = document.createElement("div"); d.className = "item"; d.innerHTML = "<b></b><small></small>";
-    d.querySelector("b").textContent = note(id).insight; d.querySelector("small").textContent = `#${numOf(id)} · asked: ${clip(state.nodes[id].prompt, 70)}`; d.onclick = () => goto(id); p.append(d); });
-  const b = document.createElement("button"); b.textContent = "Re-analyze"; b.style.marginTop = "12px"; b.onclick = () => { state.memory = null; analyze(); }; p.append(b);
+
+let saveTimer;
+function save(now) {
+  const s = S;
+  if (!s) return;
+  const put = () => api("/api/saved/" + s.id, { method: "PUT", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: s.title, url: s.url, nodes: s.nodes, rootId: s.rootId, explore: s.explore, known: s.known, level: s.level }) })
+    .catch(() => toast("Couldn't save. Is the server still running?"));
+  clearTimeout(saveTimer);
+  if (now) return put();
+  saveTimer = setTimeout(put, 150);
 }
 
-/* ---------- tree ---------- */
-const pathTo = (id) => { const p = []; for (let n = id; n; n = state.nodes[n].parentId) p.unshift(n); return p; };
+/* ---------- actions ---------- */
+function addExplore(fields) {
+  const id = "x" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  S.explore[id] = { id, a: "", next: [], door: null, parent: null, ...fields };
+  save();
+  return S.explore[id];
+}
+const openDoor = (d) => go("#/q/" + (rootOf(d) || addExplore({ q: d.q, door: d.id })).id);
+const ask = (q, parent) => go("#/q/" + (Object.values(S.explore).find((x) => x.parent === parent && x.q === q) || addExplore({ q, parent })).id);
 
-function renderBranch(id, onpath, rh) {
-  const n = state.nodes[id], b = document.createElement("div"); b.className = "branch";
-  const c = document.createElement("div");
-  c.className = "node" + (id === state.selected ? " sel" : "") + (onpath.has(id) ? " onpath" : "") + (n.gen ? " gen" : "") + (rh.has(id) ? " rh" : "");
-  c.dataset.id = id;
-  const num = Object.keys(state.nodes).indexOf(id) + 1;
-  c.innerHTML = `<div class="t"><span>${n.gen ? "NEW" : "IMPORTED"}</span><span>${note(id)?.insight && !note(id).filler ? "💡 " : ""}${rh.has(id) ? "🕳 " : ""}#${num}${n.childIds.length > 1 ? " · " + n.childIds.length + " branches" : ""}</span></div><div class="p"></div><div class="r"></div>`;
-  c.querySelector(".p").textContent = clip(n.prompt, 90) || "(empty)";
-  c.querySelector(".r").textContent = clip(n.response, 90);
-  c.onclick = () => { state.selected = id; render(); };
-  b.append(c);
-  if (n.childIds.length) {
-    const s = document.createElement("div"); s.className = "stem"; b.append(s);
-    const kids = document.createElement("div"); kids.className = "kids" + (n.childIds.length > 1 ? " multi" : "");
-    n.childIds.forEach((cid) => kids.append(renderBranch(cid, onpath, rh)));
-    b.append(kids);
-    if (n.childIds.length > 1) requestAnimationFrame(() => {      // trim the connector bar to first/last child centers
-      const kb = [...kids.children], w = kids.getBoundingClientRect().width;
-      const mid = (e) => { const r = e.getBoundingClientRect(), p = kids.getBoundingClientRect(); return r.left - p.left + r.width / 2; };
-      kids.style.setProperty("--l", mid(kb[0]) + "px"); kids.style.setProperty("--r", (w - mid(kb[kb.length - 1])) + "px");
+function splitAnswer(raw) {                      // answer text, then the follow-up questions after "NEXT:"
+  const m = raw.match(/(^|\n)[#*\s]*NEXT:?[*\s]*(\n|$)/);
+  if (!m) return { a: raw.replace(/\n[#*\s]*N(E(X(T:?)?)?)?$/, ""), next: [] };
+  return { a: raw.slice(0, m.index).replace(/\n-{3,}\s*$/, "").trim(),
+    next: raw.slice(m.index + m[0].length).split("\n").map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").replace(/\*\*/g, "").trim()).filter(Boolean).slice(0, 3) };
+}
+function context(x) {                            // what the tutor needs: the friend's relevant turns + your path here
+  const line = lineage(x), top = line[0];
+  let ids = [];
+  if (S.nodes[top.parent]) for (let n = top.parent; S.nodes[n]; n = S.nodes[n].parentId) ids.unshift(n);
+  else ids = doorOf(top)?.from || [];
+  return { sources: ids.map((i) => ({ q: S.nodes[i].prompt, a: S.nodes[i].response })), path: line.slice(0, -1).map(({ q, a }) => ({ q, a })) };
+}
+async function answer(x) {
+  if (live.has(x.id)) return;
+  live.add(x.id); Object.assign(x, { a: "", next: [], error: "" });
+  let raw = "", frame = 0;
+  try {
+    await stream("/api/answer", { question: x.q, topic: S.topic?.title || S.title, level: S.level, model: model(), ...context(x) }, (e) => {
+      if (e.error) x.error = e.error;
+      if (!e.t) return;
+      raw += e.t; Object.assign(x, splitAnswer(raw));
+      frame ||= requestAnimationFrame(() => { frame = 0; const box = $("#answer"); if (box?.dataset.id === x.id) box.replaceChildren(...answerBody(x)); });
     });
-  }
-  return b;
+    if (!x.a && !x.error) x.error = "No answer came back.";
+  } catch (err) { x.error = err.message; }
+  cancelAnimationFrame(frame);
+  live.delete(x.id); save();
+  const r = route();
+  if ((r.view === "q" && r.id === x.id) || r.view === "map") render(); else if (r.view === "home") paintDoors();
+}
+
+async function makeDoors() {
+  if (gen.running) return;
+  gen = { running: true, error: "" }; S.doors = []; repaintHome();
+  try {
+    await stream("/api/doors/" + S.id, { model: model() }, (e) => {
+      if (e.type === "topic") S.topic = e.topic;
+      if (e.type === "door") S.doors.push(e.door);
+      if (e.type === "error") gen.error = e.message;
+      repaintHome();
+    });
+  } catch (err) { gen.error = err.message; }
+  gen.running = false; repaintHome();
+}
+
+async function openLink(url) {
+  const id = url.match(/chatgpt\.com\/share\/(?:e\/)?([0-9a-f-]{20,})/i)?.[1];
+  startError = "";
+  if (!id) { startError = "That doesn't look like a ChatGPT share link. It starts with https://chatgpt.com/share/"; return render(); }
+  busy = "Fetching the conversation…"; render();
+  try {
+    const saved = await api("/api/saved/" + id).catch((e) => { if (e.status !== 404) throw e; return null; });
+    if (saved) S = hydrate(saved);
+    else {
+      const d = await api("/api/share?url=" + encodeURIComponent(url));
+      S = hydrate({ id, url, title: d.title, ...chain(d.messages) });
+      await save(true);
+    }
+    history.replaceState(null, "", `/?id=${id}${location.hash || "#/"}`);
+  } catch (e) { startError = e.message; }
+  busy = ""; render();
+  if (S && !S.doors.length) makeDoors();
+}
+
+/* ---------- views ---------- */
+function askForm(key, placeholder, onAsk) {
+  const input = el("input", { type: "text", placeholder, "aria-label": placeholder, "data-keep": key, maxlength: "4000" });
+  return el("form", { class: "ask", onsubmit: (e) => { e.preventDefault(); const q = input.value.trim(); if (q) { input.value = ""; onAsk(q); } } },
+    input, el("button", { class: "primary" }, "Ask"));
+}
+
+function startView() {
+  const input = el("input", { type: "text", placeholder: "https://chatgpt.com/share/…", "aria-label": "ChatGPT share link", "data-keep": "link" });
+  const saved = el("div");
+  api("/api/saved").then((list) => list.length && saved.append(el("h2", {}, "Pick up where you left off"),
+    ...list.map((s) => el("a", { class: "savedrow", href: "/?id=" + s.id }, el("span", {}, s.title), el("small", {}, s.doors ? `${s.explored} of ${s.doors} explored` : "not read yet"))))).catch(() => {});
+  return el("div", { class: "page start" },
+    el("h1", {}, "Find out what you didn't know to ask."),
+    el("p", { class: "lede" }, "Paste a friend's ChatGPT conversation. You get the questions worth exploring, and one click opens each."),
+    busy ? el("p", { class: "working", role: "status" }, el("span", { class: "spin" }), busy)
+      : el("form", { class: "ask", onsubmit: (e) => { e.preventDefault(); openLink(input.value.trim()); } }, input, el("button", { class: "primary" }, "Open")),
+    startError && el("div", { class: "error" }, startError),
+    saved);
+}
+
+function card(d, big) {
+  const done = opened(d), known = S.known[d.id], fresh = !shown.has(d.id);
+  shown.add(d.id);
+  return el("article", { class: `card ${d.kind}${big ? " big" : ""}${done ? " done" : ""}${fresh ? " new" : ""}` },
+    el("button", { class: "open", type: "button", onclick: () => openDoor(d) },
+      el("span", { class: "meta" }, el("span", { class: "kind" }, KIND[d.kind]), done && el("span", { class: "tick" }, "✓ explored")),
+      el("span", { class: "q" }, d.q),
+      !done && el("span", { class: "hook" }, d.hook),
+      big && !done && el("span", { class: "cta" }, "Explore this →")),
+    !done && el("button", { class: "knew", type: "button", onclick: () => { if (known) delete S.known[d.id]; else S.known[d.id] = true; save(); paintDoors(); } },
+      known ? "Bring this back" : "I already know this"));
+}
+function fold(key, title, content) {
+  return el("details", { class: "fold", open: openFolds.has(key), ontoggle: (e) => openFolds[e.target.open ? "add" : "delete"](key) }, el("summary", {}, title), content);
+}
+function paintDoors(box = $("#doors")) {
+  if (!box) return;
+  const known = S.doors.filter((d) => S.known[d.id]);
+  const familiar = S.level === "used" ? S.doors.filter((d) => !S.known[d.id] && d.depth === "basic" && !opened(d)) : [];
+  const show = S.doors.filter((d) => !known.includes(d) && !familiar.includes(d));
+  const main = show.filter((d) => d.kind !== "gap" && !opened(d)), gaps = show.filter((d) => d.kind === "gap" && !opened(d));
+  const explored = show.filter(opened);
+  const next = main[0] || gaps[0];
+  const done = S.doors.filter(opened).length, total = S.doors.length - known.length;
+  const rest = main.filter((d) => d !== next), restGaps = gaps.filter((d) => d !== next);
+  box.replaceChildren(...[
+    gen.running && el("p", { class: "working", role: "status" }, el("span", { class: "spin" }),
+      S.doors.length ? "Finding more questions…" : "Reading the chat. The first questions appear in a few seconds."),
+    !gen.running && done > 0 && el("div", { class: "progress" }, el("span", {}, `${done} of ${total} explored`),
+      el("span", { class: "bar" }, el("i", { style: `width:${Math.min(100, (done / Math.max(total, 1)) * 100)}%` }))),
+    gen.error && el("div", { class: "error" }, gen.error + " ", el("button", { type: "button", onclick: makeDoors }, "Try again")),
+    next && [el("h2", {}, done ? "Up next" : "Start here"), card(next, true)],
+    !next && !gen.running && done > 0 && el("p", { class: "working" }, "You've opened every question here. Ask your own below, or look at your map."),
+    rest.length > 0 && [el("h2", {}, "More to explore"), rest.map((d) => card(d))],
+    restGaps.length > 0 && [el("h2", {}, "Neither of you has asked"), restGaps.map((d) => card(d))],
+    gen.running && el("div", { class: "card skeleton" }, el("i"), el("i")),
+    explored.length > 0 && [el("h2", {}, "Explored"), explored.map((d) => card(d))],
+    familiar.length > 0 && fold("familiar", `Probably familiar to you (${familiar.length})`, familiar.map((d) => card(d))),
+    known.length > 0 && fold("known", `You already know these (${known.length})`, known.map((d) => card(d))),
+  ].flat(Infinity).filter(Boolean));
+}
+const lede = () => S.topic?.summary || "Looking for the questions you wouldn't have thought to ask.";
+function questionsView() {
+  const page = el("div", { class: "page" },
+    el("h1", { id: "title" }, S.topic?.title || S.title),
+    el("p", { class: "lede", id: "lede" }, lede()),
+    el("div", { class: "level" }, el("span", {}, "How well do you know this?"),
+      el("div", { class: "seg" }, LEVELS.map(([k, label]) => el("button", { type: "button", class: S.level === k ? "on" : "", "aria-pressed": String(S.level === k),
+        onclick: () => { S.level = k; save(); render(); } }, label)))),
+    el("div", { id: "doors" }),
+    askForm("home", "Something else on your mind?", (q) => ask(q, null)));
+  paintDoors($("#doors", page));
+  return page;
+}
+function repaintHome() {
+  if (!S || route().view !== "home") return;
+  if (!$("#doors")) return render();
+  $("#title").textContent = S.topic?.title || S.title;
+  $("#lede").textContent = lede();
+  paintDoors();
+}
+
+function origin(d) {
+  if (!d.from.length) return el("p", { class: "origin " + d.kind }, el("span", { class: "kind" }, KIND[d.kind]), d.kind === "gap" ? " · Claude suggested it so you know it's there." : "");
+  return el("details", { class: "origin " + d.kind },
+    el("summary", {}, el("span", { class: "kind" }, KIND[d.kind]), el("span", {}, "· see how they got there")),
+    d.why && el("p", {}, el("b", {}, "Why they asked: "), d.why),
+    d.got && el("p", {}, el("b", {}, "What they came away with: "), d.got),
+    el("p", {}, el("a", { href: "#/chat/" + d.from[0] }, "Read that part of their chat →")));
+}
+function answerBody(x) {
+  return [
+    x.a ? md(x.a) : live.has(x.id) && el("div", { class: "thinking" }, el("i"), el("i"), el("i"), el("span", {}, "Thinking…")),
+    x.error && el("div", { class: "error" }, x.error + " ", el("button", { type: "button", onclick: () => { answer(x); render(); } }, "Try again")),
+  ].filter(Boolean);
+}
+function onwards(x) {
+  if (!x.a || live.has(x.id)) return null;
+  const asked = new Set(kids(x.id).map((c) => c.q));
+  const leads = [...new Set([...(x.next || []), ...asked])];
+  const door = S.doors.find((d) => !opened(d) && !S.known[d.id] && d.id !== x.door);
+  return el("div", {},
+    leads.length > 0 && [el("h2", {}, "Where this leads"), leads.map((q) => el("button", { type: "button", class: "lead" + (asked.has(q) ? " done" : ""), onclick: () => ask(q, x.id) }, q, el("span", {}, asked.has(q) ? "✓" : "→")))],
+    askForm("q-" + x.id, "Or ask your own follow-up", (q) => ask(q, x.id)),
+    door && el("button", { type: "button", class: "skipto", onclick: () => openDoor(door) }, el("span", {}, "Next question"), door.q + " →"));
+}
+function questionView(x) {
+  const line = lineage(x), top = line[0], trail = line.slice(0, -1);
+  const door = doorOf(x), fromChat = S.nodes[top.parent];
+  return el("div", { class: "page" },
+    el("a", { class: "back", href: fromChat ? "#/chat/" + top.parent : "#/" }, fromChat ? `← Their chat, turn ${turnNo(top.parent)}` : "← All questions"),
+    trail.length > 0 && el("ol", { class: "trail" }, trail.map((t) => el("li", {}, el("a", { href: "#/q/" + t.id }, t.q)))),
+    el("h1", { class: "question" }, x.q),
+    door && origin(door),
+    el("div", { id: "answer", "data-id": x.id }, answerBody(x)),
+    onwards(x));
+}
+
+function mapView() {
+  const pin = (label, cls, onclick, tag) => el("button", { type: "button", class: "pin " + cls, onclick }, tag && el("small", {}, tag), label);
+  const branch = (x, tag) => {
+    const children = kids(x.id), asked = new Set(children.map((c) => c.q)), ghosts = (x.next || []).filter((q) => !asked.has(q));
+    return el("li", {}, pin(x.q, x.a ? "done" : "ghost", () => go("#/q/" + x.id), tag),
+      (children.length > 0 || ghosts.length > 0) && el("ul", {}, children.map((c) => branch(c)), ghosts.map((q) => el("li", {}, pin(q, "ghost", () => ask(q, x.id))))));
+  };
+  const all = Object.values(S.explore);
+  return el("div", { class: "page" },
+    el("h1", {}, "Your map"),
+    el("p", { class: "lede" }, "Filled is what you've explored. Dashed is still waiting for you."),
+    el("ul", { class: "tree" }, el("li", {}, el("span", { class: "pin root" }, S.topic?.title || S.title), el("ul", {},
+      S.doors.filter((d) => !S.known[d.id] || rootOf(d)).sort((a, b) => !!rootOf(b) - !!rootOf(a)).map((d) => (rootOf(d) ? branch(rootOf(d)) : el("li", {}, pin(d.q, "ghost", () => openDoor(d))))),
+      all.filter((x) => !x.parent && !doorOf(x)).map((x) => branch(x, "your question")),
+      all.filter((x) => S.nodes[x.parent]).map((x) => branch(x, "from their chat, turn " + turnNo(x.parent)))))));
+}
+
+function turn(id, doors) {
+  const t = S.nodes[id], long = t.response.length > 600;
+  const reply = el("div", { class: "reply" + (long ? " clamp" : "") }, md(t.response));
+  const slot = el("div");
+  return el("section", { class: "turn", id: "turn-" + id },
+    el("div", { class: "said" }, clean(t.prompt).trim()),
+    reply,
+    el("div", { class: "turnbar" },
+      long && el("button", { type: "button", onclick: (e) => { e.target.textContent = reply.classList.toggle("open") ? "Show less" : "Show full answer"; } }, "Show full answer"),
+      el("button", { type: "button", onclick: () => { slot.replaceChildren(askForm("turn-" + id, "Ask something from this point", (q) => ask(q, id))); $("input", slot).focus(); } }, "Ask from here")),
+    slot,
+    kids(id).map((x) => el("a", { class: "chip mine", href: "#/q/" + x.id }, "↳ You asked: " + x.q)),
+    (doors || []).map((d) => el("button", { type: "button", class: "chip", onclick: () => openDoor(d) }, "Explore: " + d.q)));
+}
+function chatView() {
+  const used = {};
+  S.doors.forEach((d) => d.from.forEach((i) => (used[i] ||= []).push(d)));
+  return el("div", { class: "page wide" },
+    el("h1", {}, "Their conversation"),
+    el("p", { class: "lede" }, "The original, in order. Branch off from any answer."),
+    chatOrder().map((id) => turn(id, used[id])));
 }
 
 function render() {
-  const pane = $("#treePane"), sl = pane.scrollLeft, st = pane.scrollTop;
-  pane.innerHTML = ""; pane.append(renderBranch(state.rootId, new Set(pathTo(state.selected)), rabbitSet()));
-  pane.scrollLeft = sl; pane.scrollTop = st;
-  renderThread(); renderMemory();
-}
-function scrollSel() { document.querySelector(".node.sel")?.scrollIntoView({ block: "center", inline: "center" }); }
-
-/* ---------- thread ---------- */
-function renderThread() {
-  const t = $("#thread"); t.innerHTML = "";
-  const path = pathTo(state.selected);
-  path.forEach((id) => {
-    const n = state.nodes[id], here = id === state.selected;
-    const u = document.createElement("div"); u.className = "msg u"; u.innerHTML = '<div class="who">You</div><div class="body"></div>'; u.querySelector(".body").textContent = n.prompt; t.append(u);
-    const nt = note(id);
-    if (nt?.why && !nt.filler) { const w = document.createElement("div"); w.className = "note"; w.innerHTML = "<b>Why they asked:</b> <span></span>"; w.querySelector("span").textContent = nt.why; t.append(w); }
-    const a = document.createElement("div"); a.className = "msg a" + (here ? " here" : ""); a.innerHTML = '<div class="who">Assistant</div><div class="body"></div>';
-    a.querySelector(".body").innerHTML = n.response ? md(n.response) : '<em style="color:var(--mute)">…</em>'; t.append(a);
-    if (nt?.insight && !nt.filler) { const w = document.createElement("div"); w.className = "note ins"; w.innerHTML = "<b>💡 Insight:</b> <span></span>"; w.querySelector("span").textContent = nt.insight; t.append(w); }
-  });
-  t.scrollTop = t.scrollHeight;
-  const n = state.nodes[state.selected], num = Object.keys(state.nodes).indexOf(state.selected) + 1;
-  $("#hint").innerHTML = n.childIds.length
-    ? `Node #${num} already has ${n.childIds.length} reply${n.childIds.length > 1 ? "s" : ""} — asking here starts a <b>new branch</b>.`
-    : `Continuing from the last message (node #${num}).`;
-  $("#send").disabled = state.busy;
+  const view = $("#view"), r = route();
+  const old = $("input[data-keep]:focus", view) || [...view.querySelectorAll("input[data-keep]")].find((i) => i.value);
+  const kept = old && { key: old.dataset.keep, value: old.value, focus: document.activeElement === old };
+  $("#tabs").hidden = !S;
+  document.querySelectorAll("#tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === (r.view === "q" ? "home" : r.view)));
+  if (S) document.title = (S.topic?.title || S.title) + " · co-learn";
+  const x = S && r.view === "q" && S.explore[r.id];
+  view.replaceChildren(!S ? startView() : x ? questionView(x) : r.view === "map" ? mapView() : r.view === "chat" ? chatView() : questionsView());
+  const input = kept && $(`input[data-keep="${CSS.escape(kept.key)}"]`, view);
+  if (input) { input.value = kept.value; if (kept.focus) input.focus(); }
+  if (x && !x.a && !x.error && !live.has(x.id)) { answer(x); $("#answer").replaceChildren(...answerBody(x)); }
 }
 
-/* ---------- continue / branch ---------- */
-async function send() {
-  const text = $("#input").value.trim();
-  if (!text || state.busy) return;
-  const parent = state.nodes[state.selected];
-  const history = [];                                        // context = everything up to and including the selected node
-  pathTo(parent.id).forEach((id) => { const n = state.nodes[id]; history.push({ role: "user", text: n.prompt }); if (n.response) history.push({ role: "assistant", text: n.response }); });
-
-  const id = "g" + Date.now().toString(36);
-  state.nodes[id] = { id, prompt: text, response: "", parentId: parent.id, childIds: [], gen: true };
-  parent.childIds.push(id); state.selected = id; state.busy = true; $("#input").value = "";
-  render(); scrollSel(); save(); setStatus("Asking Claude… (this can take a few seconds)");
-  try {
-    const r = await fetch("/api/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ history, prompt: text, model: $("#model").value }) });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error || "Request failed");
-    state.nodes[id].response = d.text; setStatus("");
-  } catch (e) { state.nodes[id].response = "⚠️ " + e.message; setStatus(e.message, true); }
-  state.busy = false; render(); scrollSel(); save();
-}
-
-/* ---------- wiring ---------- */
-$("#load").onclick = load;
-$("#url").addEventListener("keydown", (e) => e.key === "Enter" && load());
-$("#send").onclick = send;
-$("#input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+/* ---------- boot ---------- */
 $("#model").value = localStorage.getItem("bp_model") || "default";
-$("#model").onchange = () => localStorage.setItem("bp_model", $("#model").value);
-$("#saved").onchange = async (e) => { const id = e.target.value; e.target.value = ""; if (!id) return; openSaved(await fetch("/api/saved/" + id).then((r) => r.json())); setStatus(state.title + " — loaded"); };
-$("#tabChat").onclick = () => showTab("chat"); $("#tabMem").onclick = () => showTab("mem");
-state.selected = state.rootId = null; refreshSaved();
-const auto = new URLSearchParams(location.search).get("url");
-if (auto) { $("#url").value = auto; load(); }
+$("#model").addEventListener("change", () => localStorage.setItem("bp_model", $("#model").value));
+window.addEventListener("hashchange", () => {
+  render();
+  const r = route(), target = r.view === "chat" && r.id && document.getElementById("turn-" + r.id);
+  if (target) { target.scrollIntoView(); target.classList.add("flash"); } else window.scrollTo(0, 0);
+});
+(async () => {
+  const params = new URLSearchParams(location.search), link = params.get("url"), id = params.get("id");
+  if (link) return openLink(link);
+  if (id) {
+    try { S = hydrate(await api("/api/saved/" + encodeURIComponent(id))); }
+    catch (e) { startError = e.status === 404 ? "That saved topic wasn't found." : e.message; }
+  }
+  render();
+  if (S && !S.doors.length) makeDoors();
+})();
 </script>
 </body>
 </html>
