@@ -1,19 +1,17 @@
 ---
-name: chat-distill
+name: co-learn
 description: Help the user find what they didn't know to ask, using someone else's shared ChatGPT or Claude conversation. Given a chatgpt.com/share or claude.ai/share link, opens their browser with questions worth exploring (what the friend asked, their rabbit holes and surprises, and gaps nobody asked), answered by the user's own AI (Claude Code, OpenRouter, or any OpenAI-compatible endpoint).
 ---
 
-# chat-distill
+# co-learn
 
 ## When the user gives a share link (the normal case)
 
-Run one command. It starts the local app if needed and opens the user's browser with the chat loading. The path is relative to **this skill's folder** (the directory that holds this SKILL.md; agents report it when they load the skill), so it works whether the skill lives in a project or is installed globally:
+Run one command. It starts the local app if needed and opens the user's browser with the chat loading. Run it from the **co-learn repo root** (the app lives in `app/` there, outside `.claude/`, so every agent uses the same copy):
 
 ```
-node "<this skill's folder>/app/start.mjs" "<share link>"
+node app/start.mjs "<share link>"
 ```
-
-In this repo that folder is `.claude/skills/chat-distill`.
 
 Then tell the user, briefly:
 - Questions appear in a few seconds. One click answers each, and each answer offers where to go next.
@@ -28,7 +26,7 @@ Don't paste the friend's chat into this conversation yourself; the app does the 
 
 ## Writing a summary instead (when asked what the friend learned)
 
-1. `python .claude/skills/chat-distill/scripts/extract_chatgpt_share.py <url> -o out.json`
+1. `python scripts/extract_chatgpt_share.py <url> -o out.json`
    (browser fallback needs `pip install playwright && playwright install chromium`).
 2. Read `pairs`. Produce a question map, not a transcript summary: the order of questions and why each followed,
    the key insight per answer (1–2 lines), corrections, rabbit holes, and questions the friend skipped.

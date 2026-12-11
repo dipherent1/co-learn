@@ -5,7 +5,7 @@ This repo has one tool. Use it when the user pastes a `chatgpt.com/share/...` or
 ## Run it
 
 ```
-node .claude/skills/chat-distill/app/start.mjs "<the share link>"
+node app/start.mjs "<the share link>"
 ```
 
 Needs Node 18+. It starts a local server and opens the user's browser. Do not read the shared chat yourself or paste it into this conversation; the page does the reading.
@@ -26,6 +26,6 @@ Force one with `CO_LEARN_PROVIDER=claude|openrouter|openai`. The page says which
 
 ## Rules
 
-- Put keys in the environment or in `.claude/skills/chat-distill/app/.env` (gitignored; see `.env.example`). Never write a key into a tracked file.
-- Do not edit `.claude/skills/chat-distill/app/data/`; it holds the user's saved progress.
+- Put keys in the environment or in `app/.env` (gitignored; see `.env.example`). Never write a key into a tracked file.
+- Do not edit `app/data/`; it holds the user's saved progress.
 - Do not run the app's server with extra tools or connectors enabled; it deliberately starts Claude with none, because shared chats are untrusted text.

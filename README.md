@@ -4,7 +4,7 @@ Learn from what your friends already figured out.
 
 When someone learns a topic with an AI chatbot, the most useful part is often the *questions* they ended up asking. You can't ask about something you've never heard of. **co-learn** takes a friend's shared ChatGPT conversation and turns it into questions worth exploring, then opens each one for you.
 
-It ships as a Claude Code skill: [`.claude/skills/chat-distill/`](.claude/skills/chat-distill/).
+The app is in [`app/`](app/). It ships with a Claude Code skill ([`.claude/skills/co-learn/`](.claude/skills/co-learn/)), and `AGENTS.md` and a Cursor rule point other agents at the same app.
 
 ## How it works
 
@@ -34,12 +34,12 @@ Answers come from **your own Claude Code login** by default, with a model picker
 In Claude Code, give the skill a share link ("study this: https://chatgpt.com/share/..."). Or run the launcher yourself:
 
 ```
-node .claude/skills/chat-distill/app/start.mjs "https://chatgpt.com/share/<id>"
+node app/start.mjs "https://chatgpt.com/share/<id>"
 ```
 
-It starts the local server if needed and opens your browser. You can also run `node .claude/skills/chat-distill/app/server.mjs` and paste a link at <http://localhost:8787>. Use `PORT=8788` if the port is taken.
+It starts the local server if needed and opens your browser. You can also run `node app/server.mjs` and paste a link at <http://localhost:8787>. Use `PORT=8788` if the port is taken.
 
-To use the skill in every project, copy `.claude/skills/chat-distill/` into `~/.claude/skills/`.
+The skill is just a pointer to `app/`, so run it from a clone of this repo.
 
 ## Other agents and models
 
@@ -60,14 +60,14 @@ The agent only launches the page. The answers inside it come from the backend be
 | OpenRouter | Set `OPENROUTER_API_KEY`. Pick any of its models in the box at the top right (default `openrouter/auto`). |
 | OpenAI-compatible (OpenAI, Ollama, LM Studio, Groq…) | Set `CO_LEARN_BASE_URL`, plus `CO_LEARN_API_KEY` if it needs one. A running local Ollama is detected with no setup. |
 
-Put settings in your environment or in `.claude/skills/chat-distill/app/.env` (gitignored; copy `.env.example`). `CO_LEARN_PROVIDER=claude|openrouter|openai` forces a choice, and `CO_LEARN_MODEL` sets the default model. The start page tells you which backend is in use, or what to set up if there is none.
+Put settings in your environment or in `app/.env` (gitignored; copy `.env.example`). `CO_LEARN_PROVIDER=claude|openrouter|openai` forces a choice, and `CO_LEARN_MODEL` sets the default model. The start page tells you which backend is in use, or what to set up if there is none.
 
 ## Writing a summary instead
 
 The skill can also write up what your friend learned. It builds a question map in text: the order of questions, the key insight from each answer, corrections along the way, and the questions they skipped.
 
 ```
-python .claude/skills/chat-distill/scripts/extract_chatgpt_share.py <share-url> -o chat.json
+python scripts/extract_chatgpt_share.py <share-url> -o chat.json
 ```
 
 This writes the messages and prompt/response pairs as JSON.
@@ -75,14 +75,15 @@ This writes the messages and prompt/response pairs as JSON.
 ## Layout
 
 ```
-.claude/skills/chat-distill/
-  SKILL.md                      instructions Claude follows
-  app/start.mjs                 one-step launcher: starts the server, opens the browser
-  app/server.mjs                local server: share fetch, questions, answers, saving, backends
-  app/.env.example              settings for OpenRouter / other endpoints
-  app/index.html                the study page (single file)
-  app/data/                     your saved topics (gitignored)
-  scripts/extract_chatgpt_share.py   share link -> JSON
+app/
+  start.mjs                     one-step launcher: starts the server, opens the browser
+  server.mjs                    local server: share fetch, questions, answers, saving, backends
+  .env.example                  settings for OpenRouter / other endpoints
+  index.html                    the study page (single file)
+  data/                         your saved topics (gitignored)
+scripts/extract_chatgpt_share.py   share link -> JSON
+.claude/skills/co-learn/SKILL.md     tells Claude Code how to launch the app
+AGENTS.md, .cursor/rules/           the same for other agents
 ```
 
 ## Privacy and safety
