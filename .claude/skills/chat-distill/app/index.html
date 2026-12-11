@@ -25,7 +25,12 @@
   nav { display:flex; gap:4px; margin:0 auto; }
   nav a { padding:4px 13px; border-radius:999px; color:var(--mute); text-decoration:none; font-size:14px; white-space:nowrap; }
   nav a.on { background:var(--soft); color:var(--ink); font-weight:600; }
-  select { margin-left:auto; font-size:13px; color:var(--mute); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:4px 8px; }
+  #modelbox { margin-left:auto; }
+  .modelpick { font-size:13px; color:var(--mute); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:4px 8px; max-width:230px; }
+  input.modelpick { width:210px; }
+  .backend { margin-top:14px; font-size:13px; color:var(--mute); }
+  .drop { margin-top:10px; padding:16px; border:2px dashed var(--line); border-radius:10px; }
+  .notice { white-space:pre-line; border:1px solid var(--line); border-left:4px solid var(--rabbit); border-radius:10px; background:var(--card); padding:12px 16px; margin-top:22px; font-size:14.5px; }
 
   .page { max-width:680px; margin:0 auto; padding:36px 20px 96px; }
   h1 { font:600 30px/1.22 var(--serif); margin:0 0 8px; text-wrap:balance; }
@@ -155,9 +160,7 @@
     <a href="#/map" data-tab="map">Map</a>
     <a href="#/chat" data-tab="chat">Their chat</a>
   </nav>
-  <select id="model" aria-label="Claude model" title="Which Claude model answers (runs through your own Claude Code)">
-    <option value="default">Default model</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option>
-  </select>
+  <span id="modelbox" hidden></span>
 </header>
 <main id="view"></main>
 <div id="toast" role="status" hidden></div>
@@ -229,7 +232,28 @@ let gen = { running: false, error: "" };         // question generation
 let startError = "", busy = "";
 const live = new Set(), shown = new Set(), openFolds = new Set();
 
-const model = () => $("#model").value;
+let CFG = { provider: null };                     // which AI backend the server found
+const model = () => $("#model")?.value.trim() || "default";
+async function setupModel() {
+  CFG = await api("/api/config").catch(() => ({ provider: null }));
+  const p = CFG.provider, box = $("#modelbox");
+  box.hidden = !p; box.replaceChildren();
+  if (!p) return;
+  const key = "bp_model_" + p.name, saved = localStorage.getItem(key);
+  let ctl;
+  if (p.kind === "claude") {
+    ctl = el("select", { id: "model", class: "modelpick", "aria-label": "Claude model", title: "Which Claude model answers (runs through your own Claude Code)" },
+      [["default", "Default model"], ["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]].map(([v, t]) => el("option", { value: v }, t)));
+    ctl.value = ["default", "opus", "sonnet", "haiku"].includes(saved) ? saved : "default";
+  } else {
+    ctl = el("input", { id: "model", class: "modelpick", list: "modelids", placeholder: "model id", "aria-label": "Model id", title: `Model to use on ${p.label}`, spellcheck: "false", value: saved || p.defaultModel });
+    box.append(el("datalist", { id: "modelids" }));
+    api("/api/models").then((ids) => $("#modelids")?.replaceChildren(...ids.map((id) => el("option", { value: id })))).catch(() => {});
+  }
+  ctl.addEventListener("change", () => localStorage.setItem(key, ctl.value.trim()));
+  box.prepend(ctl);
+  if ($("#view").firstChild && !S) render();       // refresh the start page's backend note
+}
 const route = () => { const p = location.hash.split("/"); return { view: p[1] || "home", id: p[2] || "" }; };
 const go = (hash) => { if (location.hash === hash) render(); else location.hash = hash; };
 const kids = (parent) => Object.values(S.explore).filter((x) => x.parent === parent);
@@ -239,6 +263,59 @@ const opened = (d) => !!rootOf(d)?.a;
 const lineage = (x) => { const l = [x]; while (S.explore[l[0].parent]) l.unshift(S.explore[l[0].parent]); return l; };
 const chatOrder = () => { const o = []; for (let id = S.rootId; S.nodes[id]; id = S.nodes[id].childIds[0]) o.push(id); return o; };
 const turnNo = (id) => chatOrder().indexOf(id) + 1;
+
+/* saved-page import */
+// Claude share pages sit behind a bot check, so we can't fetch them. Instead the person saves the page from their own
+// browser (Ctrl+S, "Webpage, Complete") and drops the file here. The saved file still has data-testid markers on each message.
+const SKIP_TAG = /^(script|style|button|svg|noscript|template|iframe|img|canvas|video|audio|input|textarea|select)$/i;
+const SKIP_TESTID = new Set(["message-actions", "user-message-actions", "user-message-show-more", "file-thumbnail", "thumbnail-error-tag", "code-block-copy", "failed-send-status-region"]);
+function htmlToMd(root) {
+  const cell = (c) => walk(c, "").replace(/\s+/g, " ").replace(/\|/g, "\\|").trim();
+  const walk = (n, ind) => {
+    if (n.nodeType === 3) return n.nodeValue.replace(/\s+/g, " ");
+    if (n.nodeType !== 1) return "";
+    const tag = n.tagName.toLowerCase();
+    if (SKIP_TAG.test(tag) || SKIP_TESTID.has(n.getAttribute("data-testid")) || n.hasAttribute("hidden") || n.getAttribute("aria-hidden") === "true") return "";
+    const kids = (i = ind) => [...n.childNodes].map((c) => walk(c, i)).join("");
+    if (/^h[1-6]$/.test(tag)) return `\n\n${"#".repeat(+tag[1])} ${kids().trim()}\n\n`;
+    switch (tag) {
+      case "p": return kids().trim() + "\n\n";
+      case "br": return "\n";
+      case "hr": return "\n\n---\n\n";
+      case "strong": case "b": { const t = kids().trim(); return t ? `**${t}**` : ""; }
+      case "em": case "i": { const t = kids().trim(); return t ? `*${t}*` : ""; }
+      case "code": return n.closest("pre") ? n.textContent : "`" + n.textContent + "`";
+      case "pre": { const code = n.querySelector("code"), lang = (code?.className.match(/language-([\w+#-]+)/) || [])[1] || ""; return `\n\n\`\`\`${lang}\n${(code || n).textContent.replace(/\n$/, "")}\n\`\`\`\n\n`; }
+      case "a": { const t = kids().trim(), href = n.getAttribute("href") || ""; return /^https?:/i.test(href) && t ? `[${t}](${href})` : t; }
+      case "blockquote": return "\n\n" + kids().trim().split("\n").map((l) => "> " + l).join("\n") + "\n\n";
+      case "ul": case "ol": {
+        const items = [...n.children].filter((c) => c.tagName.toLowerCase() === "li");
+        return "\n" + items.map((li, i) => ind + (tag === "ol" ? `${i + 1}. ` : "- ") + [...li.childNodes].map((c) => walk(c, ind + "  ")).join("").trim()).join("\n") + "\n\n";
+      }
+      case "table": {
+        const rows = [...n.querySelectorAll("tr")].map((tr) => [...tr.children].map(cell));
+        if (!rows.length) return "";
+        const line = (r) => `| ${r.join(" | ")} |`;
+        return "\n\n" + [line(rows[0]), line(rows[0].map(() => "---")), ...rows.slice(1).map(line)].join("\n") + "\n\n";
+      }
+      case "div": case "section": case "article": case "main": case "header": case "footer": case "figure": case "details": case "summary": return "\n" + kids() + "\n";
+      default: return kids();
+    }
+  };
+  return walk(root, "").replace(/[ \t]+\n/g, "\n").replace(/\n[ \t]+(?=\n)/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+function fromSavedPage(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");           // inert: nothing in the file runs or loads
+  const messages = [];
+  doc.querySelectorAll('[data-testid="user-message"], [data-testid="assistant-message"]').forEach((n) => {
+    const role = n.getAttribute("data-testid") === "user-message" ? "user" : "assistant";
+    const blocks = role === "user" ? [n] : [...n.querySelectorAll(".standard-markdown")].filter((b) => !b.parentElement.closest(".standard-markdown"));
+    const text = (blocks.length ? blocks : [n]).map(htmlToMd).filter(Boolean).join("\n\n").trim();
+    if (!text) return;
+    if (messages.at(-1)?.role === role) messages.at(-1).text += "\n\n" + text; else messages.push({ role, text });
+  });
+  return messages;
+}
 
 function chain(messages) {                       // one node per question + answer, in order
   const nodes = {}; let prev = null, i = 0;
@@ -329,10 +406,40 @@ async function makeDoors() {
   gen.running = false; repaintHome();
 }
 
+let claudeLink = "";                             // a claude.ai link waiting for its saved page
+async function openSaved(id, make) {
+  busy = "Reading the conversation…"; render();
+  try {
+    const saved = await api("/api/saved/" + id).catch((e) => { if (e.status !== 404) throw e; return null; });
+    if (saved) S = hydrate(saved);
+    else { S = hydrate({ id, ...(await make()) }); await save(true); }
+    history.replaceState(null, "", `/?id=${id}${location.hash || "#/"}`);
+  } catch (e) { startError = e.message; }
+  busy = ""; render();
+  if (S && !S.doors.length) makeDoors();
+}
+async function importFile(file) {
+  startError = "";
+  if (!file) return;
+  if (file.size > 40e6) { startError = "That file is too big to be a saved chat page."; return render(); }
+  const html = await file.text();
+  const messages = fromSavedPage(html);
+  if (!messages.length) { startError = "I couldn't find a conversation in that file. Open the Claude share link, wait for it to load fully, then save with Ctrl+S (or Cmd+S) as \"Webpage, Complete\" and drop that .html file here."; return render(); }
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const fromPage = (doc.querySelector('link[rel="canonical"]')?.href || doc.querySelector('meta[property="og:url"]')?.content || "").match(/claude\.ai\/share\/([0-9a-f-]{20,})/i)?.[1];
+  const id = claudeLink.match(/claude\.ai\/share\/([0-9a-f-]{20,})/i)?.[1] || fromPage
+    || [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(messages.map((m) => m.text).join("\n"))))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const pageTitle = (doc.title || "").replace(/\s*[-–|]\s*Claude\s*$/i, "").trim();
+  const title = /^(claude)?$/i.test(pageTitle) ? messages[0].text.replace(/\s+/g, " ").slice(0, 60) : pageTitle;
+  claudeLink = "";
+  return openSaved(id, () => ({ url: id.length === 36 ? "https://claude.ai/share/" + id : "", title, ...chain(messages) }));
+}
 async function openLink(url) {
+  const cid = url.match(/claude\.ai\/share\/([0-9a-f-]{20,})/i)?.[1];
+  if (cid) { claudeLink = url; startError = ""; return render(); }
   const id = url.match(/chatgpt\.com\/share\/(?:e\/)?([0-9a-f-]{20,})/i)?.[1];
   startError = "";
-  if (!id) { startError = "That doesn't look like a ChatGPT share link. It starts with https://chatgpt.com/share/"; return render(); }
+  if (!id) { startError = "That doesn't look like a share link. It starts with https://chatgpt.com/share/ or https://claude.ai/share/"; return render(); }
   busy = "Fetching the conversation…"; render();
   try {
     const saved = await api("/api/saved/" + id).catch((e) => { if (e.status !== 404) throw e; return null; });
@@ -356,16 +463,22 @@ function askForm(key, placeholder, onAsk) {
 }
 
 function startView() {
-  const input = el("input", { type: "text", placeholder: "https://chatgpt.com/share/…", "aria-label": "ChatGPT share link", "data-keep": "link" });
+  const input = el("input", { type: "text", placeholder: "https://chatgpt.com/share/… or https://claude.ai/share/…", "aria-label": "Share link", "data-keep": "link" });
   const saved = el("div");
   api("/api/saved").then((list) => list.length && saved.append(el("h2", {}, "Pick up where you left off"),
     ...list.map((s) => el("a", { class: "savedrow", href: "/?id=" + s.id }, el("span", {}, s.title), el("small", {}, s.doors ? `${s.explored} of ${s.doors} explored` : "not read yet"))))).catch(() => {});
   return el("div", { class: "page start" },
     el("h1", {}, "Find out what you didn't know to ask."),
-    el("p", { class: "lede" }, "Paste a friend's ChatGPT conversation. You get the questions worth exploring, and one click opens each."),
+    el("p", { class: "lede" }, "Paste a friend's ChatGPT or Claude conversation. You get the questions worth exploring, and one click opens each."),
     busy ? el("p", { class: "working", role: "status" }, el("span", { class: "spin" }), busy)
       : el("form", { class: "ask", onsubmit: (e) => { e.preventDefault(); openLink(input.value.trim()); } }, input, el("button", { class: "primary" }, "Open")),
+    claudeLink && !busy && el("div", { class: "notice" },
+      "Claude blocks other programs from reading share pages, so this one takes a minute of your own browser:\n1. Open ", el("a", { href: claudeLink, target: "_blank", rel: "noopener noreferrer" }, "the Claude link"), " and let it load.\n2. Save the page: Ctrl+S (Cmd+S on Mac), format \"Webpage, Complete\".\n3. Drop the saved file here, or choose it:",
+      el("div", { class: "drop", ondragover: (e) => e.preventDefault(), ondrop: (e) => { e.preventDefault(); importFile(e.dataTransfer.files[0]); } },
+        el("input", { type: "file", accept: ".html,.htm,text/html", "aria-label": "Saved Claude page", onchange: (e) => importFile(e.target.files[0]) }))),
     startError && el("div", { class: "error" }, startError),
+    !CFG.provider && CFG.help && el("div", { class: "notice" }, CFG.help),
+    CFG.provider && el("p", { class: "backend" }, `Answers come from ${CFG.provider.label}.`),
     saved);
 }
 
@@ -522,14 +635,13 @@ function render() {
 }
 
 /* ---------- boot ---------- */
-$("#model").value = localStorage.getItem("bp_model") || "default";
-$("#model").addEventListener("change", () => localStorage.setItem("bp_model", $("#model").value));
 window.addEventListener("hashchange", () => {
   render();
   const r = route(), target = r.view === "chat" && r.id && document.getElementById("turn-" + r.id);
   if (target) { target.scrollIntoView(); target.classList.add("flash"); } else window.scrollTo(0, 0);
 });
 (async () => {
+  await setupModel();
   const params = new URLSearchParams(location.search), link = params.get("url"), id = params.get("id");
   if (link) return openLink(link);
   if (id) {

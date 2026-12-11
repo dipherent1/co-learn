@@ -1,0 +1,14 @@
+---
+description: Use when the user pastes a chatgpt.com/share or claude.ai/share link or wants to learn from a friend's AI conversation
+alwaysApply: false
+---
+
+When the user gives a `chatgpt.com/share/...` or `claude.ai/share/...` link, run this in the terminal and let it open their browser:
+
+```
+node .claude/skills/chat-distill/app/start.mjs "<the share link>"
+```
+
+Do not read or paste the shared chat yourself; the page does that. Only share links are supported; if the user pasted chat text, ask for the link.
+
+The page answers with Claude Code if installed, otherwise OpenRouter (`OPENROUTER_API_KEY`) or any OpenAI-compatible endpoint (`CO_LEARN_BASE_URL`, `CO_LEARN_API_KEY`, `CO_LEARN_MODEL`; a local Ollama is auto-detected). Keys belong in the environment or `.claude/skills/chat-distill/app/.env`, never in tracked files. Full details are in `AGENTS.md`.

@@ -8,7 +8,7 @@ It ships as a Claude Code skill: [`.claude/skills/chat-distill/`](.claude/skills
 
 ## How it works
 
-1. Your friend shares a ChatGPT conversation (the "Share" button gives a `chatgpt.com/share/...` link).
+1. Your friend shares a ChatGPT conversation (the "Share" button gives a `chatgpt.com/share/...` link). Claude shares (`claude.ai/share/...`) work too, with one extra step (see below).
 2. In Claude Code, you give the skill that link. Your browser opens, and within seconds questions start to appear:
    - what your friend **asked**
    - **rabbit holes** they went down
@@ -20,12 +20,12 @@ It ships as a Claude Code skill: [`.claude/skills/chat-distill/`](.claude/skills
 
 Tell it how well you know the topic (new, basics, used it before) to change how answers are explained. Mark questions "I already know this" to put them away. Everything is saved, so you can pick up where you left off.
 
-Answers come from **your own Claude Code login**, with a model picker. No API key is needed.
+Answers come from **your own Claude Code login** by default, with a model picker and no API key. It also works with OpenRouter and any OpenAI-compatible endpoint (see below).
 
 ## Requirements
 
 - [Node.js](https://nodejs.org) 18 or newer (no packages to install)
-- [Claude Code](https://claude.com/claude-code), logged in. Check that `claude` runs in your terminal.
+- An AI backend, any one of: [Claude Code](https://claude.com/claude-code) logged in (check that `claude` runs in your terminal), an OpenRouter key, or an OpenAI-compatible endpoint such as Ollama. See "Other agents and models".
 - An internet connection in the browser (the page loads its Markdown renderer from a CDN).
 - Optional, for the distill script only: Python 3. The browser fallback also needs `pip install playwright && playwright install chromium`.
 
@@ -40,6 +40,27 @@ node .claude/skills/chat-distill/app/start.mjs "https://chatgpt.com/share/<id>"
 It starts the local server if needed and opens your browser. You can also run `node .claude/skills/chat-distill/app/server.mjs` and paste a link at <http://localhost:8787>. Use `PORT=8788` if the port is taken.
 
 To use the skill in every project, copy `.claude/skills/chat-distill/` into `~/.claude/skills/`.
+
+## Other agents and models
+
+**Any coding agent can run it.** It's one Node command, so Cursor, OpenCode, Codex, Copilot, Gemini CLI and the rest only need to know when to use it:
+
+- [`AGENTS.md`](AGENTS.md) is the cross-agent convention. OpenCode, Codex and Copilot read it.
+- [`.cursor/rules/co-learn.mdc`](.cursor/rules/co-learn.mdc) is the rule Cursor picks up.
+- **OpenCode** also finds the skill itself: per its docs it reads `.claude/skills/` (and `~/.claude/skills/`) in addition to its own `.opencode/skills/`, so the skill is offered to the model with no setup. If OpenCode asks permission to load it, allow it.
+- You can also run the command in a plain terminal, with no agent at all.
+
+The agent only launches the page. The answers inside it come from the backend below, not from the agent you launched it with.
+
+**Any model can answer.** The app uses the first backend that works, or the one you force:
+
+| Backend | How to enable |
+|---|---|
+| Claude Code | Install it and sign in. Used automatically when `claude` runs. No key. |
+| OpenRouter | Set `OPENROUTER_API_KEY`. Pick any of its models in the box at the top right (default `openrouter/auto`). |
+| OpenAI-compatible (OpenAI, Ollama, LM Studio, Groq…) | Set `CO_LEARN_BASE_URL`, plus `CO_LEARN_API_KEY` if it needs one. A running local Ollama is detected with no setup. |
+
+Put settings in your environment or in `.claude/skills/chat-distill/app/.env` (gitignored; copy `.env.example`). `CO_LEARN_PROVIDER=claude|openrouter|openai` forces a choice, and `CO_LEARN_MODEL` sets the default model. The start page tells you which backend is in use, or what to set up if there is none.
 
 ## Writing a summary instead
 
@@ -57,7 +78,8 @@ This writes the messages and prompt/response pairs as JSON.
 .claude/skills/chat-distill/
   SKILL.md                      instructions Claude follows
   app/start.mjs                 one-step launcher: starts the server, opens the browser
-  app/server.mjs                local server: share fetch, questions, answers, saving
+  app/server.mjs                local server: share fetch, questions, answers, saving, backends
+  app/.env.example              settings for OpenRouter / other endpoints
   app/index.html                the study page (single file)
   app/data/                     your saved topics (gitignored)
   scripts/extract_chatgpt_share.py   share link -> JSON
@@ -66,15 +88,17 @@ This writes the messages and prompt/response pairs as JSON.
 ## Privacy and safety
 
 - The server listens on `127.0.0.1` only and rejects requests that don't come from its own page.
-- It only fetches `chatgpt.com/share/<id>` links. The host is fixed, and only the id comes from what you paste.
+- It only fetches `chatgpt.com/share/<id>` links. Claude pages are never fetched by the app: you save the page yourself and it is read in your browser, as inert HTML. The host is fixed, and only the id comes from what you paste.
 - A shared chat is untrusted text. Claude is started with **no tools and no connectors**, and the server stops the run if any are present. The chat is passed as data, and everything shown in the page is sanitized.
-- The conversation and your questions are sent to Claude through your own Claude Code login. The session is not saved to your Claude Code history.
+- The conversation and your questions go to whichever backend answers: Claude through your own Claude Code login (the session is not saved to your history), or the provider behind your OpenRouter or endpoint key. The start page names it. Keys stay in your environment or the gitignored `.env`, never in the page.
 - Shared chats can contain someone's paths, usernames, or project names. Check before you pass anything on.
 
 ## Limitations
 
-- ChatGPT share links only. Other chatbots aren't supported yet.
+- ChatGPT and Claude share links only. Other chatbots aren't supported yet.
+- Claude shares need a manual step, because claude.ai blocks other programs from reading share pages: open the link, save the page (Ctrl+S, "Webpage, Complete"), and drop the `.html` file onto the start page. The page walks you through it.
 - ChatGPT's share endpoint is not a public API and may change or be blocked.
-- The questions, and the notes on why your friend asked them, are Claude's reading of a shortened version of the chat. Treat them as informed guesses.
+- The questions, and the notes on why your friend asked them, are a model's reading of a shortened version of the chat. Treat them as informed guesses. Small models write noticeably weaker questions, and may not follow the output format.
+- Only the Claude Code backend and the fake-server tests have been run here. OpenRouter and Ollama chat answers have not been tried with a real key or model. OpenCode's discovery of the skill was checked with `opencode debug skill`, and the Cursor rule follows Cursor's documentation; neither agent has been run through a full session here.
 - One conversation per topic for now. Combining several friends' chats isn't built.
 - Branching works from an answer, not from inside a prompt.

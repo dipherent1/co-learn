@@ -1,17 +1,29 @@
 // Dependency-free local server for the study view.
 //   - serves index.html
 //   - /api/share      fetches a ChatGPT share link (browsers can't: CORS)
-//   - /api/doors/:id  reads the chat with Claude and streams "questions worth asking"
-//   - /api/answer     streams an answer from the user's own Claude Code
+//   - /api/config     which AI backend is in use (Claude Code, OpenRouter, or any OpenAI-style endpoint)
+//   - /api/doors/:id  reads the chat with the model and streams "questions worth asking"
+//   - /api/answer     streams an answer from the model
 //   - /api/saved      saves/restores topics under ./data
 // Run: node server.mjs   -> http://localhost:8787
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { readFile, writeFile, readdir, mkdir } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+// Settings may live in app/.env (gitignored): KEY=value lines. Real environment variables win.
+try {
+  for (const line of readFileSync(new URL("./.env", import.meta.url), "utf8").split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+    if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^(["'])(.*)\1$/, "$2");
+  }
+} catch {}
 
 const PORT = Number(process.env.PORT) || 8787;
-const DATA = new URL("./data/", import.meta.url);
+const DATA = process.env.CO_LEARN_DATA ? pathToFileURL(resolve(process.env.CO_LEARN_DATA) + "/") : new URL("./data/", import.meta.url);
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36";
 const MAX_BODY = 20 * 1024 * 1024;
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -87,6 +99,105 @@ function runClaude({ prompt, model, onText, signal, timeoutMs = 240000 }) {
     p.stdin.on("error", () => {});
     p.stdin.end(prompt);   // multi-line text goes via stdin, never the command line
   });
+}
+
+/* ---------- AI backends ---------- */
+// claude      the user's own Claude Code login (default when `claude` runs)
+// openrouter  OPENROUTER_API_KEY, any model on OpenRouter
+// openai      any OpenAI-style endpoint: OpenAI, Ollama, LM Studio, Groq... (CO_LEARN_BASE_URL / CO_LEARN_API_KEY)
+const NO_BACKEND = `No AI backend found. Set one up, then restart:
+- Claude Code: install it and sign in (https://claude.com/claude-code)
+- OpenRouter: set OPENROUTER_API_KEY (https://openrouter.ai/keys)
+- Anything OpenAI-compatible, such as Ollama: set CO_LEARN_BASE_URL (e.g. http://localhost:11434/v1) and CO_LEARN_MODEL
+Settings go in the environment or in app/.env (see .env.example).`;
+
+const claudeRuns = () => new Promise((ok) => {
+  const p = spawn("claude --version", { shell: true, windowsHide: true, stdio: "ignore" });
+  p.on("error", () => ok(false)); p.on("close", (c) => ok(c === 0));
+});
+const reachable = (base) => fetch(`${base}/models`, { signal: AbortSignal.timeout(1200) }).then((r) => r.ok).catch(() => false);
+
+async function detect() {
+  const e = process.env, base = e.CO_LEARN_BASE_URL, want = (e.CO_LEARN_PROVIDER || "").toLowerCase();
+  const kinds = {
+    claude: () => ({ kind: "claude", name: "claude", label: "Claude Code" }),
+    openrouter: () => ({ kind: "http", name: "openrouter", label: "OpenRouter", base: base || "https://openrouter.ai/api/v1",
+      key: e.OPENROUTER_API_KEY || e.CO_LEARN_API_KEY, defaultModel: e.CO_LEARN_MODEL || "openrouter/auto",
+      headers: { "HTTP-Referer": "https://github.com/dipherent1/co-learn", "X-Title": "co-learn" } }),
+    openai: () => ({ kind: "http", name: "openai", label: base ? "Custom endpoint" : "OpenAI", base: base || "https://api.openai.com/v1",
+      key: e.CO_LEARN_API_KEY || e.OPENAI_API_KEY, defaultModel: e.CO_LEARN_MODEL || "", headers: {} }),
+  };
+  if (kinds[want]) return kinds[want]();
+  if (await claudeRuns()) return kinds.claude();
+  if (e.OPENROUTER_API_KEY) return kinds.openrouter();
+  if (base || e.CO_LEARN_API_KEY || e.OPENAI_API_KEY) return kinds.openai();
+  if (await reachable("http://localhost:11434/v1")) return { ...kinds.openai(), label: "Ollama (local)", base: "http://localhost:11434/v1", key: "" };
+  return null;
+}
+let found = null, foundAt = 0;
+async function provider() {                  // a missing backend is re-checked every few seconds, so installing one needs no restart
+  if (!found && Date.now() - foundAt > 5000) { found = await detect(); foundAt = Date.now(); }
+  return found;
+}
+function validModel(p, model) {
+  if (!model || model === "default") return;
+  if (p?.kind === "claude") return void claudeCommand(model);
+  if (!/^[\w.\-:\/@\[\]]{1,100}$/.test(model)) throw fail(400, "Bad model name");
+}
+
+async function runHttp(p, { prompt, model, onText, signal, timeoutMs = 240000 }) {
+  model = model && model !== "default" ? model : p.defaultModel;
+  if (!model) throw fail(400, "Choose a model in the box at the top right, then try again.");
+  const ctl = new AbortController();
+  const stop = () => ctl.abort(), timer = setTimeout(stop, timeoutMs);
+  signal?.addEventListener("abort", stop);
+  try {
+    const r = await fetch(`${p.base.replace(/\/$/, "")}/chat/completions`, {
+      method: "POST", signal: ctl.signal,
+      headers: { "content-type": "application/json", ...(p.key ? { authorization: `Bearer ${p.key}` } : {}), ...p.headers },
+      body: JSON.stringify({ model, stream: true, messages: [{ role: "system", content: SYS }, { role: "user", content: prompt }] }),
+    });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      throw fail(502, String(d.error?.message || d.error || `${p.label} returned ${r.status}`).slice(0, 400));
+    }
+    const dec = new TextDecoder(); let buf = "", text = "";
+    for await (const chunk of r.body) {
+      const lines = (buf + dec.decode(chunk, { stream: true })).split("\n"); buf = lines.pop();
+      for (const line of lines) {
+        const data = line.startsWith("data:") ? line.slice(5).trim() : "";
+        if (!data || data === "[DONE]") continue;
+        let j; try { j = JSON.parse(data); } catch { continue; }
+        if (j.error) throw fail(502, String(j.error.message || j.error).slice(0, 400));
+        const t = j.choices?.[0]?.delta?.content;
+        if (typeof t === "string" && t) { text += t; onText?.(t); }
+      }
+    }
+    if (!text) throw fail(502, `${p.label} sent back an empty answer. Try a different model.`);
+    return text;
+  } catch (e) {
+    if (e.status) throw e;
+    throw signal?.aborted ? fail(499, "Cancelled") : fail(504, ctl.signal.aborted ? `${p.label} took too long` : `Couldn't reach ${p.label}: ${e.cause?.code || e.message}`);
+  } finally { clearTimeout(timer); signal?.removeEventListener("abort", stop); }
+}
+
+async function complete(opts) {
+  const p = await provider();
+  if (!p) throw fail(503, NO_BACKEND);
+  validModel(p, opts.model);
+  return p.kind === "claude" ? runClaude(opts) : runHttp(p, opts);
+}
+
+let modelCache = { at: 0, key: "", ids: [] };
+async function modelList() {
+  const p = await provider();
+  if (!p || p.kind === "claude") return [];
+  if (modelCache.key === p.base && Date.now() - modelCache.at < 600000) return modelCache.ids;
+  const r = await fetch(`${p.base.replace(/\/$/, "")}/models`, { headers: p.key ? { authorization: `Bearer ${p.key}` } : {}, signal: AbortSignal.timeout(8000) }).catch(() => null);
+  const d = r?.ok ? await r.json().catch(() => ({})) : {};
+  const ids = (d.data || []).map((m) => m.id).filter((id) => typeof id === "string" && !/embed/i.test(id)).sort().slice(0, 600);
+  modelCache = { at: Date.now(), key: p.base, ids };
+  return ids;
 }
 
 /* ---------- saved topics ---------- */
@@ -172,7 +283,7 @@ function doorsJob(id, model) {
       if (e?.type === "door") doors.push(e.door);
       if (e) emit(e);
     };
-    await runClaude({
+    await complete({
       model, prompt: `${DOORS}\n\n<conversation>\n${digest(tree.nodes, tree.rootId)}\n</conversation>\n\nNow output only the JSON Lines.`,
       onText: (t) => { buf += t; const lines = buf.split("\n"); buf = lines.pop(); lines.forEach(take); },
     });
@@ -243,6 +354,11 @@ http.createServer(async (req, res) => {
     if (url.pathname === "/") return send(200, await readFile(new URL("./index.html", import.meta.url)), "text/html; charset=utf-8");
     if (url.pathname === "/api/share") return send(200, await share(url.searchParams.get("url")));
     if (url.pathname === "/api/saved" && req.method === "GET") return send(200, await savedList());
+    if (url.pathname === "/api/config") {
+      const p = await provider();
+      return send(200, p ? { provider: { kind: p.kind, name: p.name, label: p.label, defaultModel: p.defaultModel || "" } } : { provider: null, help: NO_BACKEND });
+    }
+    if (url.pathname === "/api/models") return send(200, await modelList());
 
     const saved = url.pathname.match(/^\/api\/saved\/([^/]+)$/);
     if (saved && req.method === "GET") {
@@ -259,7 +375,7 @@ http.createServer(async (req, res) => {
     const doors = url.pathname.match(/^\/api\/doors\/([^/]+)$/);
     if (doors && req.method === "POST") {
       const { model } = await readBody(req);
-      fileFor(doors[1]); claudeCommand(model);          // reject bad input before streaming starts
+      fileFor(doors[1]); validModel(await provider(), model);          // reject bad input before streaming starts
       const job = doorsJob(doors[1], model), write = stream();
       job.events.forEach(write);
       const listener = { send: write, end: () => res.end() };
@@ -271,11 +387,11 @@ http.createServer(async (req, res) => {
     if (url.pathname === "/api/answer" && req.method === "POST") {
       const body = await readBody(req);
       const prompt = answerPrompt(body);
-      claudeCommand(body.model);
+      validModel(await provider(), body.model);
       const gone = new AbortController();
       res.on("close", () => { if (!res.writableEnded) gone.abort(); });
       const write = stream();
-      try { await runClaude({ prompt, model: body.model, signal: gone.signal, onText: (t) => write({ t }) }); }
+      try { await complete({ prompt, model: body.model, signal: gone.signal, onText: (t) => write({ t }) }); }
       catch (e) { write({ error: e.message }); }
       return res.end();
     }

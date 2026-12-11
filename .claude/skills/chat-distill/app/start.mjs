@@ -1,4 +1,4 @@
-// One-step launcher: node start.mjs <chatgpt-share-url>
+// One-step launcher: node start.mjs <chatgpt-or-claude-share-url>
 // Starts the local server if it isn't running, then opens the browser with the chat loading.
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 const PORT = Number(process.env.PORT) || 8787;
 const base = `http://localhost:${PORT}`;
 const link = process.argv[2];
-if (link && !/^https:\/\/(www\.)?chatgpt\.com\/share\//i.test(link)) {
-  console.error("Expected a https://chatgpt.com/share/<id> link");
+if (link && !/^https:\/\/(www\.)?(chatgpt\.com|claude\.ai)\/share\//i.test(link)) {
+  console.error("Expected a https://chatgpt.com/share/<id> or https://claude.ai/share/<id> link");
   process.exit(1);
 }
 
