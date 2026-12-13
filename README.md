@@ -20,7 +20,7 @@ The app is in [`app/`](app/). It ships with a Claude Code skill ([`.claude/skill
 
 Tell it how well you know the topic (new, basics, used it before) to change how answers are explained. Mark questions "I already know this" to put them away. Everything is saved, so you can pick up where you left off.
 
-Answers come from **your own Claude Code login** by default, with a model picker and no API key. It also works with OpenRouter and any OpenAI-compatible endpoint (see below).
+Answers come from **your own Claude Code login** by default, with a model picker and no API key. It also works with your Codex login, OpenRouter and any OpenAI-compatible endpoint (see below).
 
 ## Requirements
 
@@ -50,17 +50,19 @@ The skill is just a pointer to `app/`, so run it from a clone of this repo.
 - **OpenCode** also finds the skill itself: per its docs it reads `.claude/skills/` (and `~/.claude/skills/`) in addition to its own `.opencode/skills/`, so the skill is offered to the model with no setup. If OpenCode asks permission to load it, allow it.
 - You can also run the command in a plain terminal, with no agent at all.
 
-The agent only launches the page. The answers inside it come from the backend below, not from the agent you launched it with.
+The agent launches the page, and it can say who it is (`node app/start.mjs --host opencode "<link>"`; `claude` is detected on its own). Then the answers and the model box use that agent's own models. Without `--host`, the first backend below that works answers.
 
 **Any model can answer.** The app uses the first backend that works, or the one you force:
 
 | Backend | How to enable |
 |---|---|
 | Claude Code | Install it and sign in. Used automatically when `claude` runs. No key. |
+| OpenCode | Install it and connect a model. The model box lists `opencode models`, and the default is your OpenCode default. Runs with no shell, edits or web access. |
+| Codex | Install the Codex CLI and run `codex login`. Used with `--host codex`, when `claude` isn't available, or with `CO_LEARN_PROVIDER=codex`. No key. Runs read-only with nothing saved; answers arrive all at once, not word by word. |
 | OpenRouter | Set `OPENROUTER_API_KEY`. Pick any of its models in the box at the top right (default `openrouter/auto`). |
 | OpenAI-compatible (OpenAI, Ollama, LM Studio, Groq…) | Set `CO_LEARN_BASE_URL`, plus `CO_LEARN_API_KEY` if it needs one. A running local Ollama is detected with no setup. |
 
-Put settings in your environment or in `app/.env` (gitignored; copy `.env.example`). `CO_LEARN_PROVIDER=claude|openrouter|openai` forces a choice, and `CO_LEARN_MODEL` sets the default model. The start page tells you which backend is in use, or what to set up if there is none.
+Put settings in your environment or in `app/.env` (gitignored; copy `.env.example`). `CO_LEARN_PROVIDER=claude|codex|opencode|openrouter|openai` forces a choice, and `CO_LEARN_MODEL` sets the default model. The start page tells you which backend is in use, or what to set up if there is none.
 
 ## Writing a summary instead
 
@@ -100,6 +102,6 @@ AGENTS.md, .cursor/rules/           the same for other agents
 - Claude shares need a manual step, because claude.ai blocks other programs from reading share pages: open the link, save the page (Ctrl+S, "Webpage, Complete"), and drop the `.html` file onto the start page. The page walks you through it.
 - ChatGPT's share endpoint is not a public API and may change or be blocked.
 - The questions, and the notes on why your friend asked them, are a model's reading of a shortened version of the chat. Treat them as informed guesses. Small models write noticeably weaker questions, and may not follow the output format.
-- Only the Claude Code backend and the fake-server tests have been run here. OpenRouter and Ollama chat answers have not been tried with a real key or model. OpenCode's discovery of the skill was checked with `opencode debug skill`, and the Cursor rule follows Cursor's documentation; neither agent has been run through a full session here.
+- Only the Claude Code backend and the fake-server tests have been run here. The OpenCode backend was run for real with a free OpenCode model, including a check that a prompt asking for a shell command or an outside file gets neither. The Codex backend was tested only against a stand-in `codex` and the real CLI while signed out (it gives the "run codex login" message); it has not answered a real question. OpenRouter and Ollama chat answers have not been tried with a real key or model. OpenCode's discovery of the skill was checked with `opencode debug skill`, and the Cursor rule follows Cursor's documentation; neither agent has been run through a full session here.
 - One conversation per topic for now. Combining several friends' chats isn't built.
 - Branching works from an answer, not from inside a prompt.

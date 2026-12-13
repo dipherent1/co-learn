@@ -13,6 +13,12 @@ Run one command. It starts the local app if needed and opens the user's browser 
 node app/start.mjs "<share link>"
 ```
 
+If you are not Claude Code (for example OpenCode, which also loads this skill), add `--host opencode` (or `--host codex`) so the page answers with your own models instead of another agent's:
+
+```
+node app/start.mjs --host opencode "<share link>"
+```
+
 Then tell the user, briefly:
 - Questions appear in a few seconds. One click answers each, and each answer offers where to go next.
 - **Map** shows what they've explored; **Their chat** is the original, with branching from any answer.

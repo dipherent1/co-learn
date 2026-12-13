@@ -246,7 +246,7 @@ async function setupModel() {
       [["default", "Default model"], ["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]].map(([v, t]) => el("option", { value: v }, t)));
     ctl.value = ["default", "opus", "sonnet", "haiku"].includes(saved) ? saved : "default";
   } else {
-    ctl = el("input", { id: "model", class: "modelpick", list: "modelids", placeholder: "model id", "aria-label": "Model id", title: `Model to use on ${p.label}`, spellcheck: "false", value: saved || p.defaultModel });
+    ctl = el("input", { id: "model", class: "modelpick", list: "modelids", placeholder: p.kind === "codex" ? "default model (or a model id)" : p.kind === "opencode" ? "default model (or provider/model)" : "model id", "aria-label": "Model id", title: `Model to use on ${p.label}`, spellcheck: "false", value: saved || p.defaultModel });
     box.append(el("datalist", { id: "modelids" }));
     api("/api/models").then((ids) => $("#modelids")?.replaceChildren(...ids.map((id) => el("option", { value: id })))).catch(() => {});
   }

@@ -5,8 +5,10 @@ This repo has one tool. Use it when the user pastes a `chatgpt.com/share/...` or
 ## Run it
 
 ```
-node app/start.mjs "<the share link>"
+node app/start.mjs --host <you> "<the share link>"
 ```
+
+`<you>` is the agent running this: `opencode`, `codex`, or `claude`. It makes the page answer with **your own models** (the model box lists what you offer), not another installed agent's. Leave `--host` out if you are none of those. Claude Code is detected automatically.
 
 Needs Node 18+. It starts a local server and opens the user's browser. Do not read the shared chat yourself or paste it into this conversation; the page does the reading.
 
@@ -16,13 +18,15 @@ If the user pasted chat text instead of a link, ask for the share link (the Shar
 
 ## Which AI answers
 
-The app picks the first that works:
+With `--host`, that agent answers. Otherwise the app picks the first that works:
 
 1. **Claude Code**, if `claude` runs in the terminal (uses the user's own login, no key).
-2. **OpenRouter**, if `OPENROUTER_API_KEY` is set.
-3. **Any OpenAI-compatible endpoint**: `CO_LEARN_BASE_URL`, `CO_LEARN_API_KEY`, `CO_LEARN_MODEL`. A local Ollama is detected automatically.
+2. **Codex**, if `codex` runs and is signed in (`codex login`; uses the user's own login, no key). Read-only, nothing saved, and answers appear all at once instead of word by word.
+3. **OpenCode**, if `opencode` runs (the model box lists `opencode models`; runs with no shell, edits or web).
+4. **OpenRouter**, if `OPENROUTER_API_KEY` is set.
+5. **Any OpenAI-compatible endpoint**: `CO_LEARN_BASE_URL`, `CO_LEARN_API_KEY`, `CO_LEARN_MODEL`. A local Ollama is detected automatically.
 
-Force one with `CO_LEARN_PROVIDER=claude|openrouter|openai`. The page says which backend it is using, and what to set up if none is found.
+Force one with `CO_LEARN_PROVIDER=claude|codex|opencode|openrouter|openai`. The page says which backend it is using, and what to set up if none is found.
 
 ## Rules
 

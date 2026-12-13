@@ -8,10 +8,10 @@
 // Run: node server.mjs   -> http://localhost:8787
 import http from "node:http";
 import { spawn } from "node:child_process";
-import { readFile, writeFile, readdir, mkdir } from "node:fs/promises";
+import { readFile, writeFile, readdir, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 // Settings may live in app/.env (gitignored): KEY=value lines. Real environment variables win.
@@ -101,12 +101,109 @@ function runClaude({ prompt, model, onText, signal, timeoutMs = 240000 }) {
   });
 }
 
+/* ---------- Codex CLI, headless ---------- */
+// The user's own `codex` login. The shared chat is untrusted, so: read-only sandbox, no saved session, and the
+// user's config (MCP servers, hooks) is not loaded. The answer is read from the last-message file, so it arrives whole, not word by word.
+function codexCommand(model, outFile) {
+  if (model && !/^[\w.\-:\/@\[\]]{1,60}$/.test(model)) throw fail(400, "Bad model name");
+  const cmd = `codex exec --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules --sandbox read-only --color never --output-last-message "${outFile}"`;
+  return (model && model !== "default" ? `${cmd} --model "${model}"` : cmd) + " -";
+}
+
+async function runCodex({ prompt, model, onText, signal, timeoutMs = 300000 }) {
+  const dir = await mkdtemp(join(tmpdir(), "co-learn-"));
+  const outFile = join(dir, "answer.txt");
+  const cmd = codexCommand(model, outFile);
+  try {
+    await new Promise((resolve, reject) => {
+      const win = process.platform === "win32";
+      const p = spawn(cmd, { shell: true, cwd: dir, windowsHide: true, detached: !win });
+      let err = "", done = false;
+      const kill = () => { if (win) spawn("taskkill", ["/pid", String(p.pid), "/T", "/F"], { windowsHide: true }); else { try { process.kill(-p.pid); } catch {} } };
+      const finish = (e) => { if (done) return; done = true; clearTimeout(timer); signal?.removeEventListener("abort", stop); e ? reject(e) : resolve(); };
+      const stop = () => { kill(); finish(fail(499, "Cancelled")); };
+      const timer = setTimeout(() => { kill(); finish(fail(504, "Codex took too long")); }, timeoutMs);
+      signal?.addEventListener("abort", stop);
+      p.stdout.resume();
+      p.stderr.setEncoding("utf8"); p.stderr.on("data", (d) => (err += d));
+      p.on("error", (e) => finish(fail(500, "Could not start `codex`: " + e.message)));
+      p.on("close", (code) => {
+        if (code === 0) return finish();
+        const lines = err.split("\n").map((l) => l.replace(/^\S+Z\s+ERROR\s+\S+:\s*/, "").trim()).filter(Boolean);
+        const hint = /sign in|log in|login|401|refresh token/i.test(err) ? "Codex isn't signed in. Run `codex login`, then try again." : (lines.at(-1) || "Codex returned an error");
+        finish(fail(502, hint.slice(0, 400)));
+      });
+      p.stdin.on("error", () => {});
+      p.stdin.end(prompt);
+    });
+    const text = (await readFile(outFile, "utf8").catch(() => "")).trim();
+    if (!text) throw fail(502, "Codex sent back an empty answer. Try again.");
+    onText?.(text);
+    return text;
+  } finally { rm(dir, { recursive: true, force: true }).catch(() => {}); }
+}
+
+/* ---------- OpenCode, headless ---------- */
+// The user's own OpenCode setup, so the models are the ones OpenCode offers. The shared chat is untrusted, so the run uses a
+// locked-down agent: no shell, no edits, no web, no files outside an empty temp folder. (Denying "read" itself makes `opencode run`
+// print nothing, so it stays on; with nothing in the folder and outside paths denied, it has nothing to read.)
+const OPENCODE_AGENT = JSON.stringify({ agent: { colearn: { mode: "primary", prompt: "Follow the instructions at the top of the user message exactly. Answer in plain text.",
+  permission: Object.fromEntries(["edit", "glob", "grep", "list", "bash", "task", "external_directory", "todowrite", "webfetch", "websearch", "codesearch", "lsp", "skill"].map((k) => [k, "deny"])) } } });
+
+function opencodeCommand(model) {
+  if (model && !/^[\w.\-:\/@\[\]]{1,100}$/.test(model)) throw fail(400, "Bad model name");
+  const cmd = "opencode run --pure --agent colearn --format json";
+  return model && model !== "default" ? `${cmd} -m "${model}"` : cmd;
+}
+
+async function runOpenCode({ prompt, model, onText, signal, timeoutMs = 300000 }) {
+  const cmd = opencodeCommand(model);
+  const dir = await mkdtemp(join(tmpdir(), "co-learn-"));
+  try {
+    return await new Promise((resolve, reject) => {
+      const win = process.platform === "win32";
+      const p = spawn(cmd, { shell: true, cwd: dir, windowsHide: true, detached: !win, env: { ...process.env, OPENCODE_CONFIG_CONTENT: OPENCODE_AGENT } });
+      let buf = "", err = "", text = "", failure = "", done = false;
+      const kill = () => { if (win) spawn("taskkill", ["/pid", String(p.pid), "/T", "/F"], { windowsHide: true }); else { try { process.kill(-p.pid); } catch {} } };
+      const finish = (e) => { if (done) return; done = true; clearTimeout(timer); signal?.removeEventListener("abort", stop); e ? reject(e) : resolve(text); };
+      const stop = () => { kill(); finish(fail(499, "Cancelled")); };
+      const timer = setTimeout(() => { kill(); finish(fail(504, "OpenCode took too long")); }, timeoutMs);
+      signal?.addEventListener("abort", stop);
+      p.stdout.setEncoding("utf8");
+      p.stdout.on("data", (d) => {
+        buf += d;
+        const lines = buf.split("\n"); buf = lines.pop();
+        for (const line of lines) {
+          let j; try { j = JSON.parse(line); } catch { continue; }
+          if (j.type === "tool_use") { kill(); return finish(fail(500, "Stopped: OpenCode tried to use a tool")); }
+          if (j.type === "text" && typeof j.part?.text === "string") { text += j.part.text; onText?.(j.part.text); }
+          else if (j.type === "error") failure = String(j.error?.data?.message || j.error?.message || j.error?.name || "OpenCode returned an error");
+        }
+      });
+      p.stderr.setEncoding("utf8"); p.stderr.on("data", (d) => (err += d));
+      p.on("error", (e) => finish(fail(500, "Could not start `opencode`: " + e.message)));
+      p.on("close", (code) => {
+        if (failure) return finish(fail(502, failure.slice(0, 400)));
+        if (text.trim()) return finish();
+        const hint = /auth|credential|api key|log ?in/i.test(err) ? "OpenCode has no credentials for that model. Run `opencode auth login`, or pick another model." : (err.replace(/\x1b\[[\d;]*m/g, "").trim().split("\n").at(-1) || "OpenCode sent back an empty answer. Try another model.");
+        finish(fail(502, hint.slice(0, 400)));
+      });
+      p.stdin.on("error", () => {});
+      p.stdin.end(prompt);
+    });
+  } finally { rm(dir, { recursive: true, force: true }).catch(() => {}); }
+}
+
 /* ---------- AI backends ---------- */
 // claude      the user's own Claude Code login (default when `claude` runs)
+// opencode    the models the user has set up in OpenCode
+// codex       the user's own Codex CLI login (used when `claude` is missing, or CO_LEARN_PROVIDER=codex)
 // openrouter  OPENROUTER_API_KEY, any model on OpenRouter
 // openai      any OpenAI-style endpoint: OpenAI, Ollama, LM Studio, Groq... (CO_LEARN_BASE_URL / CO_LEARN_API_KEY)
 const NO_BACKEND = `No AI backend found. Set one up, then restart:
 - Claude Code: install it and sign in (https://claude.com/claude-code)
+- Codex: install the Codex CLI and run "codex login"
+- OpenCode: install it and connect a model ("opencode auth login")
 - OpenRouter: set OPENROUTER_API_KEY (https://openrouter.ai/keys)
 - Anything OpenAI-compatible, such as Ollama: set CO_LEARN_BASE_URL (e.g. http://localhost:11434/v1) and CO_LEARN_MODEL
 Settings go in the environment or in app/.env (see .env.example).`;
@@ -115,12 +212,26 @@ const claudeRuns = () => new Promise((ok) => {
   const p = spawn("claude --version", { shell: true, windowsHide: true, stdio: "ignore" });
   p.on("error", () => ok(false)); p.on("close", (c) => ok(c === 0));
 });
+const codexRuns = () => new Promise((ok) => {
+  const p = spawn("codex --version", { shell: true, windowsHide: true, stdio: "ignore" });
+  p.on("error", () => ok(false)); p.on("close", (c) => ok(c === 0));
+});
+const opencodeRuns = () => new Promise((ok) => {
+  const p = spawn("opencode --version", { shell: true, windowsHide: true, stdio: "ignore" });
+  p.on("error", () => ok(false)); p.on("close", (c) => ok(c === 0));
+});
 const reachable = (base) => fetch(`${base}/models`, { signal: AbortSignal.timeout(1200) }).then((r) => r.ok).catch(() => false);
 
+// The agent that launched the app (claude, codex, opencode) says so via start.mjs, so its own models are used, not another CLI's.
+let host = (process.env.CO_LEARN_HOST || "").toLowerCase();
+const HOSTS = ["claude", "codex", "opencode"];
+const hostRuns = { claude: () => claudeRuns(), codex: () => codexRuns(), opencode: () => opencodeRuns() };
 async function detect() {
   const e = process.env, base = e.CO_LEARN_BASE_URL, want = (e.CO_LEARN_PROVIDER || "").toLowerCase();
   const kinds = {
     claude: () => ({ kind: "claude", name: "claude", label: "Claude Code" }),
+    codex: () => ({ kind: "codex", name: "codex", label: "Codex" }),
+    opencode: () => ({ kind: "opencode", name: "opencode", label: "OpenCode", defaultModel: "" }),
     openrouter: () => ({ kind: "http", name: "openrouter", label: "OpenRouter", base: base || "https://openrouter.ai/api/v1",
       key: e.OPENROUTER_API_KEY || e.CO_LEARN_API_KEY, defaultModel: e.CO_LEARN_MODEL || "openrouter/auto",
       headers: { "HTTP-Referer": "https://github.com/dipherent1/co-learn", "X-Title": "co-learn" } }),
@@ -128,7 +239,10 @@ async function detect() {
       key: e.CO_LEARN_API_KEY || e.OPENAI_API_KEY, defaultModel: e.CO_LEARN_MODEL || "", headers: {} }),
   };
   if (kinds[want]) return kinds[want]();
+  if (HOSTS.includes(host) && await hostRuns[host]()) return kinds[host]();
   if (await claudeRuns()) return kinds.claude();
+  if (await codexRuns()) return kinds.codex();
+  if (await opencodeRuns()) return kinds.opencode();
   if (e.OPENROUTER_API_KEY) return kinds.openrouter();
   if (base || e.CO_LEARN_API_KEY || e.OPENAI_API_KEY) return kinds.openai();
   if (await reachable("http://localhost:11434/v1")) return { ...kinds.openai(), label: "Ollama (local)", base: "http://localhost:11434/v1", key: "" };
@@ -142,6 +256,8 @@ async function provider() {                  // a missing backend is re-checked 
 function validModel(p, model) {
   if (!model || model === "default") return;
   if (p?.kind === "claude") return void claudeCommand(model);
+  if (p?.kind === "codex") return void codexCommand(model, "x");
+  if (p?.kind === "opencode") return void opencodeCommand(model);
   if (!/^[\w.\-:\/@\[\]]{1,100}$/.test(model)) throw fail(400, "Bad model name");
 }
 
@@ -185,13 +301,24 @@ async function complete(opts) {
   const p = await provider();
   if (!p) throw fail(503, NO_BACKEND);
   validModel(p, opts.model);
-  return p.kind === "claude" ? runClaude(opts) : runHttp(p, opts);
+  return p.kind === "claude" ? runClaude(opts) : p.kind === "codex" ? runCodex(opts) : p.kind === "opencode" ? runOpenCode(opts) : runHttp(p, opts);
 }
 
 let modelCache = { at: 0, key: "", ids: [] };
 async function modelList() {
   const p = await provider();
-  if (!p || p.kind === "claude") return [];
+  if (!p || p.kind === "claude" || p.kind === "codex") return [];
+  if (p.kind === "opencode") {                  // whatever `opencode models` lists: the user's own connected providers
+    if (modelCache.key === "opencode" && Date.now() - modelCache.at < 300000) return modelCache.ids;
+    const out = await new Promise((ok) => {
+      let o = ""; const c = spawn("opencode models", { shell: true, windowsHide: true });
+      const t = setTimeout(() => { c.kill(); ok(o); }, 15000);
+      c.stdout.setEncoding("utf8"); c.stdout.on("data", (d) => (o += d)); c.on("error", () => ok("")); c.on("close", () => { clearTimeout(t); ok(o); });
+    });
+    const ids = out.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[\w.\-:\/@\[\]]{1,100}$/.test(l) && l.includes("/")).slice(0, 600);
+    modelCache = { at: Date.now(), key: "opencode", ids };
+    return ids;
+  }
   if (modelCache.key === p.base && Date.now() - modelCache.at < 600000) return modelCache.ids;
   const r = await fetch(`${p.base.replace(/\/$/, "")}/models`, { headers: p.key ? { authorization: `Bearer ${p.key}` } : {}, signal: AbortSignal.timeout(8000) }).catch(() => null);
   const d = r?.ok ? await r.json().catch(() => ({})) : {};
@@ -354,6 +481,11 @@ http.createServer(async (req, res) => {
     if (url.pathname === "/") return send(200, await readFile(new URL("./index.html", import.meta.url)), "text/html; charset=utf-8");
     if (url.pathname === "/api/share") return send(200, await share(url.searchParams.get("url")));
     if (url.pathname === "/api/saved" && req.method === "GET") return send(200, await savedList());
+    if (url.pathname === "/api/host" && req.method === "POST") {
+      const body = await readBody(req), h = String(body.host || "").toLowerCase();
+      host = HOSTS.includes(h) ? h : ""; found = null; foundAt = 0; modelCache = { at: 0, key: "", ids: [] };
+      return send(200, { ok: true });
+    }
     if (url.pathname === "/api/config") {
       const p = await provider();
       return send(200, p ? { provider: { kind: p.kind, name: p.name, label: p.label, defaultModel: p.defaultModel || "" } } : { provider: null, help: NO_BACKEND });
